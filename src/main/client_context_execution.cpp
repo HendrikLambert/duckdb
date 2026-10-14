@@ -30,8 +30,7 @@
 
 namespace duckdb {
 
-void ClientContext::BeginQueryInternal(ClientContextLock &lock, const SQLStatement &statement,
-                                       const QueryParameters &parameters) {
+void ClientContext::BeginQueryInternal(ClientContextLock &lock, const SQLStatement &statement) {
 	// check if we are on AutoCommit. In this case we should start a transaction
 	D_ASSERT(!active_query);
 	auto &db_inst = DatabaseInstance::GetDatabase(*this);
@@ -44,11 +43,9 @@ void ClientContext::BeginQueryInternal(ClientContextLock &lock, const SQLStateme
 	}
 
 	transaction.SetActiveQuery(db->GetDatabaseManager().GetNewQueryNumber());
-	static const string redacted_query = "redacted";
-	const bool redact_query = parameters.requires_redaction && !Settings::Get<AllowUnredactedSecretsSetting>(*this);
-	const auto &log_query = redact_query ? redacted_query : statement.query;
-	LogQueryInternal(lock, log_query);
-	active_query->query = statement.query;
+	auto &query = statement.query;
+	LogQueryInternal(lock, query);
+	active_query->query = query;
 
 	query_progress.Initialize();
 	// Set query deadline if max_execution_time is configured
@@ -79,7 +76,7 @@ void ClientContext::BeginQueryInternal(ClientContextLock &lock, const SQLStateme
 	logging_context.transaction_id = transaction.ActiveTransaction().global_transaction_id;
 	logging_context.query_id = transaction.GetActiveQuery();
 	logger = db->GetLogManager().CreateLogger(logging_context, true);
-	DUCKDB_LOG(*this, QueryLogType, log_query);
+	DUCKDB_LOG(*this, QueryLogType, query);
 }
 
 ErrorData ClientContext::EndQueryInternal(ClientContextLock &lock, bool success, bool invalidate_transaction,

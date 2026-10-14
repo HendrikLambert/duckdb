@@ -15,10 +15,6 @@ unique_ptr<SQLStatement> PrepareStatement::Copy() const {
 	return unique_ptr<PrepareStatement>(new PrepareStatement(*this));
 }
 
-bool PrepareStatement::RequiresRedaction() const {
-	return statement->RequiresRedaction();
-}
-
 string PrepareStatement::ToString() const {
 	string result = "";
 	result += "PREPARE";

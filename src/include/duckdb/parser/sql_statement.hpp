@@ -44,10 +44,6 @@ protected:
 
 public:
 	virtual string ToString() const = 0;
-	//! Whether the statement contains sensitive SQL that should not be displayed.
-	virtual bool RequiresRedaction() const {
-		return false;
-	}
 	//! Create a copy of this SelectStatement
 	DUCKDB_API virtual unique_ptr<SQLStatement> Copy() const = 0;
 

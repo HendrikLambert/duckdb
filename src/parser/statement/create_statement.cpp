@@ -16,8 +16,4 @@ string CreateStatement::ToString() const {
 	return info->ToString();
 }
 
-bool CreateStatement::RequiresRedaction() const {
-	return info->type == CatalogType::SECRET_ENTRY;
-}
-
 } // namespace duckdb

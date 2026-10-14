@@ -39,8 +39,6 @@ struct PreparedStatementInfo {
 	identifier_map_t<idx_t> named_param_map;
 	//! The expected type of each parameter whose type could be resolved when preparing
 	identifier_map_t<LogicalType> parameter_types;
-	//! Whether the prepared SQL contains sensitive information
-	bool requires_redaction = false;
 };
 
 //! A handle to a prepared statement that lives in the client context. The statement itself is prepared through

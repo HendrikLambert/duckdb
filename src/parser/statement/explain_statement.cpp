@@ -41,10 +41,6 @@ string ExplainStatement::OptionsToString() const {
 	return options;
 }
 
-bool ExplainStatement::RequiresRedaction() const {
-	return stmt->RequiresRedaction();
-}
-
 string ExplainStatement::ToString() const {
 	string result = "EXPLAIN";
 	auto options = OptionsToString();

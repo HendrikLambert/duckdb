@@ -370,7 +370,7 @@ private:
 
 	unique_ptr<ClientContextLock> LockContext();
 
-	void BeginQueryInternal(ClientContextLock &lock, const SQLStatement &statement, const QueryParameters &parameters);
+	void BeginQueryInternal(ClientContextLock &lock, const SQLStatement &statement);
 	ErrorData EndQueryInternal(ClientContextLock &lock, bool success, bool invalidate_transaction,
 	                           optional_ptr<ErrorData> previous_error);
 

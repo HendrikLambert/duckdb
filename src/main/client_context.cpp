@@ -316,10 +316,7 @@ shared_ptr<PreparedStatementData> ClientContext::CreatePreparedStatementInternal
 	auto result = make_shared_ptr<PreparedStatementData>(statement_type);
 
 	auto &profiler = QueryProfiler::Get(*this);
-	static const string redacted_query = "redacted";
-	const bool redact_query = parameters.requires_redaction && !Settings::Get<AllowUnredactedSecretsSetting>(*this);
-	const auto &profile_query = redact_query ? redacted_query : statement->query;
-	profiler.StartQuery(profile_query, IsExplainAnalyze(*this, statement.get()));
+	profiler.StartQuery(statement->query, IsExplainAnalyze(*this, statement.get()));
 	Planner logical_planner(*this);
 	if (parameters.statement_args) {
 		auto &parameter_values = *parameters.statement_args;
@@ -528,7 +525,6 @@ static PreparedStatementInfo GetPreparedStatementInfo(PreparedStatementData &dat
 	info.properties = data.properties;
 	if (data.unbound_statement) {
 		info.named_param_map = data.unbound_statement->named_param_map;
-		info.requires_redaction = data.unbound_statement->RequiresRedaction();
 	}
 	for (auto &entry : data.value_map) {
 		LogicalType parameter_type;
@@ -725,7 +721,7 @@ unique_ptr<QueryResult> ClientContext::SubmitStatement(ClientContextLock &lock, 
 	auto query = statement->query;
 	unique_ptr<QueryResult> result;
 	try {
-		BeginQueryInternal(lock, *statement, parameters);
+		BeginQueryInternal(lock, *statement);
 	} catch (std::exception &ex) {
 		ErrorData error(ex);
 		if (Exception::InvalidatesDatabase(error.Type())) {
@@ -1001,18 +997,15 @@ unique_ptr<QueryResult> ClientContext::SubmitInternalStatement(unique_ptr<SQLSta
 }
 
 unique_ptr<QueryResult> ClientContext::SubmitInternal(ClientContextLock &lock, unique_ptr<SQLStatement> statement,
-                                                      const QueryParameters &query_parameters, bool verify,
+                                                      const QueryParameters &parameters, bool verify,
                                                       Retention retention) {
-	auto parameters = query_parameters;
-	try {
-		// Preserve sensitivity across statement rewrites.
-		parameters.requires_redaction = parameters.requires_redaction || statement->RequiresRedaction();
-		if (verify) {
+	if (verify) {
+		try {
 			StatementVerification(lock, statement, parameters);
+		} catch (std::exception &ex) {
+			// preserve extra error data (like query location)
+			return ErrorResult<QueryResult>(ErrorData(ex), statement->query);
 		}
-	} catch (std::exception &ex) {
-		// preserve extra error data (like query location)
-		return ErrorResult<QueryResult>(ErrorData(ex), statement->query);
 	}
 	return SubmitStatement(lock, std::move(statement), parameters, retention);
 }

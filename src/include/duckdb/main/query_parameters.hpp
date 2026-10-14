@@ -26,8 +26,6 @@ struct QueryParameters {
 	//! Arguments for a parameterized statement (may be null)
 	optional_ptr<identifier_map_t<BoundParameterData>> statement_args;
 	shared_ptr<ResultFormat> format;
-	//! Whether the original statement contains sensitive SQL, preserved across rewrites.
-	bool requires_redaction = false;
 };
 
 } // namespace duckdb

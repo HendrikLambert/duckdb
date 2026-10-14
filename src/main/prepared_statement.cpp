@@ -116,9 +116,7 @@ unique_ptr<QueryResult> PreparedStatement::Execute(identifier_map_t<BoundParamet
 		return make_uniq<QueryResult>(ErrorData(
 		    InvalidInputException("Attempting to execute a prepared statement after its connection was closed!")));
 	}
-	auto parameters = query_parameters;
-	parameters.requires_redaction = parameters.requires_redaction || info.requires_redaction;
-	return client_context->RunInternalStatement(CreateExecuteStatement(named_values), parameters);
+	return client_context->RunInternalStatement(CreateExecuteStatement(named_values), query_parameters);
 }
 
 unique_ptr<QueryResult> PreparedStatement::Execute(vector<Value> &values, const QueryParameters &query_parameters) {
@@ -150,9 +148,7 @@ unique_ptr<QueryResult> PreparedStatement::Submit(identifier_map_t<BoundParamete
 		    InvalidInputException("Attempting to execute a prepared statement after its connection was closed!");
 		return make_uniq<QueryResult>(ErrorData(exception));
 	}
-	auto parameters = query_parameters;
-	parameters.requires_redaction = parameters.requires_redaction || info.requires_redaction;
-	return client_context->SubmitInternalStatement(CreateExecuteStatement(named_values), parameters);
+	return client_context->SubmitInternalStatement(CreateExecuteStatement(named_values), query_parameters);
 }
 
 } // namespace duckdb
