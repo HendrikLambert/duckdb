@@ -1357,11 +1357,15 @@ static void SetSelectionVectorLoop(SelectionVector &sel, data_ptr_t indices_p, i
 template <class T>
 static void SetSelectionVectorLoopWithChecks(SelectionVector &sel, data_ptr_t indices_p, idx_t size) {
 	auto indices = reinterpret_cast<T *>(indices_p);
+	bool out_of_range = false;
 	for (idx_t row = 0; row < size; row++) {
-		if (indices[row] > NumericLimits<uint32_t>::Maximum()) {
-			throw ConversionException("DuckDB only supports indices that fit on an uint32");
-		}
-		sel.set_index(row, NumericCast<idx_t>(indices[row]));
+		auto index = static_cast<idx_t>(indices[row]);
+		out_of_range |= index > NumericLimits<sel_t>::Maximum();
+		// Narrowing invalid indices is safe here, the selection is only used if every index passes.
+		sel.set_index(row, static_cast<sel_t>(index));
+	}
+	if (out_of_range) {
+		throw ConversionException("DuckDB only supports indices that fit on an uint32");
 	}
 }
 
