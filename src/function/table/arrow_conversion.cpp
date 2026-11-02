@@ -1349,14 +1349,6 @@ void ArrowToDuckDBConversion::ColumnArrowToDuckDB(Vector &vector, ArrowArray &ar
 template <class T>
 static void SetSelectionVectorLoop(SelectionVector &sel, data_ptr_t indices_p, idx_t size) {
 	auto indices = reinterpret_cast<T *>(indices_p);
-	for (idx_t row = 0; row < size; row++) {
-		sel.set_index(row, UnsafeNumericCast<idx_t>(indices[row]));
-	}
-}
-
-template <class T>
-static void SetSelectionVectorLoopWithChecks(SelectionVector &sel, data_ptr_t indices_p, idx_t size) {
-	auto indices = reinterpret_cast<T *>(indices_p);
 	bool out_of_range = false;
 	for (idx_t row = 0; row < size; row++) {
 		auto index = static_cast<idx_t>(indices[row]);
@@ -1451,20 +1443,10 @@ static void SetSelectionVector(SelectionVector &sel, data_ptr_t indices_p, const
 			SetSelectionVectorLoop<int32_t>(sel, indices_p, size);
 			break;
 		case LogicalTypeId::UBIGINT:
-			if (last_element_pos > NumericLimits<uint32_t>::Maximum()) {
-				//! We need to check if our indexes fit in a uint32_t
-				SetSelectionVectorLoopWithChecks<uint64_t>(sel, indices_p, size);
-			} else {
-				SetSelectionVectorLoop<uint64_t>(sel, indices_p, size);
-			}
+			SetSelectionVectorLoop<uint64_t>(sel, indices_p, size);
 			break;
 		case LogicalTypeId::BIGINT:
-			if (last_element_pos > NumericLimits<uint32_t>::Maximum()) {
-				//! We need to check if our indexes fit in a uint32_t
-				SetSelectionVectorLoopWithChecks<int64_t>(sel, indices_p, size);
-			} else {
-				SetSelectionVectorLoop<int64_t>(sel, indices_p, size);
-			}
+			SetSelectionVectorLoop<int64_t>(sel, indices_p, size);
 			break;
 		default:
 			throw ConversionException("(Arrow) Unsupported type for selection vectors %s", logical_type.ToString());
