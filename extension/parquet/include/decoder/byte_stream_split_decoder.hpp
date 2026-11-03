@@ -17,7 +17,7 @@
 
 namespace duckdb {
 class ColumnReader;
-class ResizeableBuffer;
+class ReusableBuffer;
 class Vector;
 
 class ByteStreamSplitDecoder {
@@ -31,7 +31,7 @@ public:
 
 private:
 	ColumnReader &reader;
-	ResizeableBuffer &decoded_data_buffer;
+	ReusableBuffer &decoded_data_buffer;
 	unique_ptr<BssDecoder> bss_decoder;
 };
 

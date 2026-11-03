@@ -182,9 +182,8 @@ public:
 	using CHIMP_TYPE = typename ChimpType<T>::TYPE;
 
 	explicit ChimpScanState(BufferHandle handle_p, ColumnSegment &segment)
-	    : handle(std::move(handle_p)),
-	      metadata(CompressionSegmentReader::FromSegment(handle, segment, "Chimp segment")), segment(segment),
-	      segment_count(segment.count) {
+	    : handle(std::move(handle_p)), metadata(CreateCompressionSegmentReader(handle, segment, "Chimp segment")),
+	      segment(segment), segment_count(segment.count) {
 		auto metadata_end = metadata.template Read<ChimpPrimitives::METADATA_POINTER_TYPE>();
 		if (metadata_end < ChimpPrimitives::HEADER_SIZE) {
 			ThrowChimpMetadataBeforeHeader();

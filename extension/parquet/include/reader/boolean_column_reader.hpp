@@ -41,27 +41,27 @@ public:
 
 struct BooleanParquetValueConversion {
 	template <bool CHECKED>
-	static bool PlainRead(ByteBuffer &plain_data, ColumnReader &reader) {
+	static bool PlainRead(BufferReader &plain_data, ColumnReader &reader) {
 		auto &byte_pos = reader.Cast<BooleanColumnReader>().byte_pos;
-		bool ret = (*plain_data.ptr >> byte_pos) & 1;
+		bool ret = (*plain_data.RemainingBytes().data() >> byte_pos) & 1;
 		if (++byte_pos == 8) {
 			byte_pos = 0;
 			if (CHECKED) {
-				plain_data.inc(1);
+				plain_data.Skip(1);
 			} else {
-				plain_data.unsafe_inc(1);
+				plain_data.UnsafeSkip(1);
 			}
 		}
 		return ret;
 	}
 
 	template <bool CHECKED>
-	static void PlainSkip(ByteBuffer &plain_data, ColumnReader &reader) {
+	static void PlainSkip(BufferReader &plain_data, ColumnReader &reader) {
 		PlainRead<CHECKED>(plain_data, reader);
 	}
 
-	static bool PlainAvailable(const ByteBuffer &plain_data, const idx_t count) {
-		return plain_data.check_available((count + 7) / 8);
+	static bool PlainAvailable(const BufferReader &plain_data, const idx_t count) {
+		return plain_data.CanRead((count + 7) / 8);
 	}
 
 	static idx_t PlainConstantSize() {

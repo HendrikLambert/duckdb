@@ -1,0 +1,12 @@
+# name: benchmark/parquet/buffer_reader/bss_double.benchmark
+# description: BYTE_STREAM_SPLIT DOUBLE scan through reusable scratch storage
+# group: [buffer_reader]
+
+template benchmark/parquet/buffer_reader/numeric_scan.benchmark.in
+CASE=bss_double
+VALUE=((i * 7919) % 1000000)::DOUBLE / 8
+VERSION=V2
+PHYSICAL_TYPE=DOUBLE
+ENCODING=BYTE_STREAM_SPLIT
+NULL_COUNT=0
+EXPECTED_SUM=12499987500000.0

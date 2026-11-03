@@ -14,8 +14,8 @@ namespace duckdb {
 
 class DbpDecoder {
 public:
-	DbpDecoder(const data_ptr_t buffer, const uint32_t buffer_len)
-	    : buffer_(buffer, buffer_len),
+	DbpDecoder(const_data_ptr_t buffer, const uint32_t buffer_len)
+	    : buffer_(buffer, buffer_len, "Parquet DELTA_BINARY_PACKED"),
 	      //<block size in values> <number of miniblocks in a block> <total value count> <first value>
 	      block_size_in_values(ParquetDecodeUtils::VarintDecode<uint64_t>(buffer_)),
 	      number_of_miniblocks_per_block(DecodeNumberOfMiniblocksPerBlock(buffer_)),
@@ -33,7 +33,7 @@ public:
 		}
 	}
 
-	ByteBuffer BufferPtr() const {
+	BufferReader BufferPtr() const {
 		return buffer_;
 	}
 
@@ -71,7 +71,7 @@ public:
 	}
 
 private:
-	static idx_t DecodeNumberOfMiniblocksPerBlock(ByteBuffer &buffer) {
+	static idx_t DecodeNumberOfMiniblocksPerBlock(BufferReader &buffer) {
 		auto res = ParquetDecodeUtils::VarintDecode<uint64_t>(buffer);
 		if (res == 0) {
 			throw InvalidInputException(
@@ -128,9 +128,7 @@ private:
 				if (++miniblock_index == number_of_miniblocks_per_block) {
 					// <min delta> <list of bitwidths of miniblocks> <miniblocks>
 					min_delta = ParquetDecodeUtils::ZigzagToInt(ParquetDecodeUtils::VarintDecode<uint64_t>(buffer_));
-					buffer_.available(number_of_miniblocks_per_block);
-					list_of_bitwidths_of_miniblocks = buffer_.ptr;
-					buffer_.unsafe_inc(number_of_miniblocks_per_block);
+					list_of_bitwidths_of_miniblocks = buffer_.ReadBytes(number_of_miniblocks_per_block).data();
 					miniblock_index = 0;
 				}
 			}
@@ -145,7 +143,7 @@ private:
 	}
 
 private:
-	ByteBuffer buffer_;
+	BufferReader buffer_;
 	const idx_t block_size_in_values;
 	const idx_t number_of_miniblocks_per_block;
 	const idx_t number_of_values_in_a_miniblock;
@@ -158,7 +156,7 @@ private:
 	//! Block stuff
 	int64_t min_delta;
 	idx_t miniblock_index;
-	bitpacking_width_t *list_of_bitwidths_of_miniblocks;
+	const bitpacking_width_t *list_of_bitwidths_of_miniblocks;
 	idx_t miniblock_offset;
 	uint64_t unpacked_data[BitpackingPrimitives::BITPACKING_ALGORITHM_GROUP_SIZE];
 	idx_t unpacked_data_offset;

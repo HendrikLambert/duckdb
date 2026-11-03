@@ -9,7 +9,7 @@
 #pragma once
 #include "decode_utils.hpp"
 #include "parquet_types.h"
-#include "resizable_buffer.hpp"
+#include "duckdb/common/buffer_reader.hpp"
 #include "thrift_tools.hpp"
 
 namespace duckdb {
@@ -18,8 +18,9 @@ class RleBpDecoder {
 public:
 	/// Create a decoder object. buffer/buffer_len is the decoded data.
 	/// bit_width is the width of each value (before encoding).
-	RleBpDecoder(data_ptr_t buffer, uint32_t buffer_len, uint32_t bit_width)
-	    : buffer_(buffer, buffer_len), bit_width_(bit_width), current_value_(0), repeat_count_(0), literal_count_(0) {
+	RleBpDecoder(const_data_ptr_t buffer, uint32_t buffer_len, uint32_t bit_width)
+	    : buffer_(buffer, buffer_len, "Parquet RLE"), bit_width_(bit_width), current_value_(0), repeat_count_(0),
+	      literal_count_(0) {
 		if (bit_width >= 64) {
 			throw std::runtime_error("Decode bit width too large");
 		}
@@ -108,7 +109,7 @@ public:
 	}
 
 private:
-	ByteBuffer buffer_;
+	BufferReader buffer_;
 
 	/// Number of bits needed to encode the value. Must be between 0 and 64.
 	uint32_t bit_width_;
@@ -128,9 +129,9 @@ private:
 		// The int is encoded as a vlq-encoded value.
 		if (bitpack_pos != 0) {
 			if (CHECKED) {
-				buffer_.inc(1);
+				buffer_.Skip(1);
 			} else {
-				buffer_.unsafe_inc(1);
+				buffer_.UnsafeSkip(1);
 			}
 			bitpack_pos = 0;
 		}
@@ -145,13 +146,13 @@ private:
 			// (ARROW-4018) this is not big-endian compatible, lol
 			current_value_ = 0;
 			if (CHECKED) {
-				buffer_.available(byte_encoded_len);
+				buffer_.CheckForwardRead(byte_encoded_len);
 			}
 			for (auto i = 0; i < byte_encoded_len; i++) {
-				auto next_byte = Load<uint8_t>(buffer_.ptr + i);
+				auto next_byte = Load<uint8_t>(buffer_.RemainingBytes().data() + i);
 				current_value_ |= (static_cast<uint64_t>(next_byte) << (i * 8));
 			}
-			buffer_.unsafe_inc(byte_encoded_len);
+			buffer_.UnsafeSkip(byte_encoded_len);
 			// sanity check
 			if (repeat_count_ > 0 && current_value_ > max_val) {
 				throw std::runtime_error("Payload value bigger than allowed. Corrupted file?");
@@ -160,7 +161,7 @@ private:
 	}
 
 	void NextCounts() {
-		if (buffer_.check_available(byte_encoded_len + sizeof(uint32_t) + 2)) {
+		if (buffer_.CanRead(byte_encoded_len + sizeof(uint32_t) + 2)) {
 			NextCountsTemplated<false>();
 		} else {
 			NextCountsTemplated<true>();

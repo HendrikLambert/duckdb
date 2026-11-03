@@ -11,19 +11,19 @@ ByteArrayLengthColumnReader::ByteArrayLengthColumnReader(const ParquetReader &re
 	}
 }
 
-void ByteArrayLengthColumnReader::Plain(shared_ptr<ResizeableBuffer> &plain_data, uint8_t *defines, idx_t num_values,
-                                        idx_t result_offset, Vector &result) {
-	PlainTemplated<int64_t, ByteArrayLengthValueConversion>(*plain_data, defines, num_values, result_offset, result);
+void ByteArrayLengthColumnReader::Plain(BufferReader &plain_data, const shared_ptr<ReusableBuffer> &owner,
+                                        uint8_t *defines, idx_t num_values, idx_t result_offset, Vector &result) {
+	PlainTemplated<int64_t, ByteArrayLengthValueConversion>(plain_data, defines, num_values, result_offset, result);
 }
 
-void ByteArrayLengthColumnReader::PlainSkip(ByteBuffer &plain_data, uint8_t *defines, idx_t num_values) {
+void ByteArrayLengthColumnReader::PlainSkip(BufferReader &plain_data, uint8_t *defines, idx_t num_values) {
 	PlainSkipTemplated<ByteArrayLengthValueConversion>(plain_data, defines, num_values);
 }
 
-void ByteArrayLengthColumnReader::PlainSelect(shared_ptr<ResizeableBuffer> &plain_data, uint8_t *defines,
-                                              idx_t num_values, Vector &result, const SelectionVector &sel,
-                                              idx_t count) {
-	PlainSelectTemplated<int64_t, ByteArrayLengthValueConversion>(*plain_data, defines, num_values, result, sel, count);
+void ByteArrayLengthColumnReader::PlainSelect(BufferReader &plain_data, const shared_ptr<ReusableBuffer> &owner,
+                                              uint8_t *defines, idx_t num_values, Vector &result,
+                                              const SelectionVector &sel, idx_t count) {
+	PlainSelectTemplated<int64_t, ByteArrayLengthValueConversion>(plain_data, defines, num_values, result, sel, count);
 }
 
 } // namespace duckdb

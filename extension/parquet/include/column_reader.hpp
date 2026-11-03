@@ -17,7 +17,8 @@
 #include "parquet_statistics.hpp"
 #include "parquet_types.h"
 #include "parquet_page_index.hpp"
-#include "resizable_buffer.hpp"
+#include "duckdb/common/buffer_reader.hpp"
+#include "duckdb/common/reusable_buffer.hpp"
 #include "thrift_tools.hpp"
 #include "decoder/byte_stream_split_decoder.hpp"
 #include "decoder/delta_binary_packed_decoder.hpp"
@@ -185,8 +186,8 @@ public:
 	void ValidateColumnMetadata(idx_t row_group_num_rows, const ColumnChunk &column);
 
 	template <class VALUE_TYPE, class CONVERSION, bool HAS_DEFINES>
-	void PlainTemplatedDefines(ByteBuffer &plain_data, const uint8_t *defines, uint64_t num_values, idx_t result_offset,
-	                           Vector &result) {
+	void PlainTemplatedDefines(BufferReader &plain_data, const uint8_t *defines, uint64_t num_values,
+	                           idx_t result_offset, Vector &result) {
 		if (CONVERSION::PlainAvailable(plain_data, num_values)) {
 			PlainTemplatedInternal<VALUE_TYPE, CONVERSION, HAS_DEFINES, false>(plain_data, defines, num_values,
 			                                                                   result_offset, result);
@@ -196,7 +197,7 @@ public:
 		}
 	}
 	template <class VALUE_TYPE, class CONVERSION>
-	void PlainTemplated(ByteBuffer &plain_data, const uint8_t *defines, uint64_t num_values, idx_t result_offset,
+	void PlainTemplated(BufferReader &plain_data, const uint8_t *defines, uint64_t num_values, idx_t result_offset,
 	                    Vector &result) {
 		if (HasDefines() && defines) {
 			PlainTemplatedDefines<VALUE_TYPE, CONVERSION, true>(plain_data, defines, num_values, result_offset, result);
@@ -207,7 +208,7 @@ public:
 	}
 
 	template <class CONVERSION, bool HAS_DEFINES>
-	void PlainSkipTemplatedDefines(ByteBuffer &plain_data, const uint8_t *defines, uint64_t num_values) {
+	void PlainSkipTemplatedDefines(BufferReader &plain_data, const uint8_t *defines, uint64_t num_values) {
 		if (CONVERSION::PlainAvailable(plain_data, num_values)) {
 			PlainSkipTemplatedInternal<CONVERSION, HAS_DEFINES, false>(plain_data, defines, num_values);
 		} else {
@@ -215,7 +216,7 @@ public:
 		}
 	}
 	template <class CONVERSION>
-	void PlainSkipTemplated(ByteBuffer &plain_data, const uint8_t *defines, uint64_t num_values) {
+	void PlainSkipTemplated(BufferReader &plain_data, const uint8_t *defines, uint64_t num_values) {
 		if (HasDefines() && defines) {
 			PlainSkipTemplatedDefines<CONVERSION, true>(plain_data, defines, num_values);
 		} else {
@@ -224,7 +225,7 @@ public:
 	}
 
 	template <class VALUE_TYPE, class CONVERSION>
-	void PlainSelectTemplated(ByteBuffer &plain_data, const uint8_t *defines, uint64_t num_values, Vector &result,
+	void PlainSelectTemplated(BufferReader &plain_data, const uint8_t *defines, uint64_t num_values, Vector &result,
 	                          const SelectionVector &sel, idx_t approved_tuple_count) {
 		if (HasDefines() && defines) {
 			PlainSelectTemplatedInternal<VALUE_TYPE, CONVERSION, true, true>(plain_data, defines, num_values, result,
@@ -277,15 +278,15 @@ private:
 	void ReadData(idx_t read_now, data_ptr_t define_out, data_ptr_t repeat_out, Vector &result, idx_t result_offset);
 
 	template <class VALUE_TYPE, class CONVERSION, bool HAS_DEFINES, bool CHECKED>
-	void PlainTemplatedInternal(ByteBuffer &plain_data, const uint8_t *__restrict defines, const uint64_t num_values,
+	void PlainTemplatedInternal(BufferReader &plain_data, const uint8_t *__restrict defines, const uint64_t num_values,
 	                            const idx_t result_offset, Vector &result) {
 		auto result_ptr = FlatVector::GetDataMutable<VALUE_TYPE>(result);
 		if (!HAS_DEFINES && !CHECKED && CONVERSION::PlainConstantSize() == sizeof(VALUE_TYPE)) {
 			// we can memcpy
 			idx_t copy_count = num_values * CONVERSION::PlainConstantSize();
 			if (copy_count > 0) {
-				memcpy(result_ptr + result_offset, plain_data.ptr, copy_count);
-				plain_data.unsafe_inc(copy_count);
+				memcpy(result_ptr + result_offset, plain_data.RemainingBytes().data(), copy_count);
+				plain_data.UnsafeSkip(copy_count);
 			}
 			return;
 		}
@@ -300,13 +301,13 @@ private:
 	}
 
 	template <class CONVERSION, bool HAS_DEFINES, bool CHECKED>
-	void PlainSkipTemplatedInternal(ByteBuffer &plain_data, const uint8_t *__restrict defines,
+	void PlainSkipTemplatedInternal(BufferReader &plain_data, const uint8_t *__restrict defines,
 	                                const uint64_t num_values, idx_t row_offset = 0) {
 		if (!HAS_DEFINES && CONVERSION::PlainConstantSize() > 0) {
 			if (CHECKED) {
-				plain_data.inc(num_values * CONVERSION::PlainConstantSize());
+				plain_data.Skip(num_values * CONVERSION::PlainConstantSize());
 			} else {
-				plain_data.unsafe_inc(num_values * CONVERSION::PlainConstantSize());
+				plain_data.UnsafeSkip(num_values * CONVERSION::PlainConstantSize());
 			}
 			return;
 		}
@@ -326,7 +327,7 @@ private:
 	}
 
 	template <class VALUE_TYPE, class CONVERSION, bool HAS_DEFINES, bool CHECKED>
-	void PlainSelectTemplatedInternal(ByteBuffer &plain_data, const uint8_t *__restrict defines,
+	void PlainSelectTemplatedInternal(BufferReader &plain_data, const uint8_t *__restrict defines,
 	                                  const uint64_t num_values, Vector &result, const SelectionVector &sel,
 	                                  idx_t approved_tuple_count) {
 		auto result_ptr = FlatVector::GetDataMutable<VALUE_TYPE>(result);
@@ -358,12 +359,13 @@ private:
 protected:
 	Allocator &GetAllocator();
 	// readers that use the default Read() need to implement those
-	virtual void PlainSkip(ByteBuffer &plain_data, uint8_t *defines, idx_t num_values);
-	virtual void Plain(ByteBuffer &plain_data, uint8_t *defines, idx_t num_values, idx_t result_offset, Vector &result);
-	virtual void Plain(shared_ptr<ResizeableBuffer> &plain_data, uint8_t *defines, idx_t num_values,
-	                   idx_t result_offset, Vector &result);
-	virtual void PlainSelect(shared_ptr<ResizeableBuffer> &plain_data, uint8_t *defines, idx_t num_values,
-	                         Vector &result, const SelectionVector &sel, idx_t count);
+	virtual void PlainSkip(BufferReader &plain_data, uint8_t *defines, idx_t num_values);
+	virtual void Plain(BufferReader &plain_data, uint8_t *defines, idx_t num_values, idx_t result_offset,
+	                   Vector &result);
+	virtual void Plain(BufferReader &plain_data, const shared_ptr<ReusableBuffer> &owner, uint8_t *defines,
+	                   idx_t num_values, idx_t result_offset, Vector &result);
+	virtual void PlainSelect(BufferReader &plain_data, const shared_ptr<ReusableBuffer> &owner, uint8_t *defines,
+	                         idx_t num_values, Vector &result, const SelectionVector &sel, idx_t count);
 
 	// applies any skips that were registered using Skip()
 	virtual void ApplyPendingSkips(data_ptr_t define_out, data_ptr_t repeat_out);
@@ -386,7 +388,7 @@ protected:
 	virtual void ResetPage();
 
 private:
-	void AllocateBlock(idx_t size);
+	unsafe_array_ptr<uint8_t> AllocateBlock(idx_t size);
 	void PrepareRead(optional_ptr<const TableFilter> filter, optional_ptr<TableFilterState> filter_state,
 	                 idx_t rows_to_skip = 0);
 	void PreparePage(PageHeader &page_hdr);
@@ -418,7 +420,9 @@ private:
 	//! Throws when the row count the OffsetIndex gives for the page at this location disagrees with its header
 	void VerifyPageAgainstOffsetIndex(idx_t header_location, const PageHeader &page_hdr);
 
-	shared_ptr<ResizeableBuffer> block;
+	//! Keeps page bytes alive when string results reference them.
+	shared_ptr<ReusableBuffer> block_buffer;
+	BufferReader block;
 
 	ColumnEncoding encoding = ColumnEncoding::INVALID;
 	unique_ptr<RleBpDecoder> defined_decoder;
@@ -433,8 +437,8 @@ private:
 	//! Backs the Thrift page header of the page that is currently being read
 	ArenaAllocator page_header_arena;
 
-	//! Resizeable buffers used for the various encodings above
-	ResizeableBuffer encoding_buffers[2];
+	//! Scratch storage shared by the encodings above, readers borrow a fresh range for each batch.
+	ReusableBuffer encoding_buffers[2];
 
 public:
 	template <class TARGET>

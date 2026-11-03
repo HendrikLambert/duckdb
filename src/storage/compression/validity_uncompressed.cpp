@@ -203,8 +203,7 @@ idx_t ValidityFinalAnalyze(AnalyzeState &state_p) {
 //===--------------------------------------------------------------------===//
 struct ValidityScanState : public SegmentScanState {
 	explicit ValidityScanState(BufferHandle handle_p, ColumnSegment &segment)
-	    : handle(std::move(handle_p)),
-	      reader(CompressionSegmentReader::FromSegment(handle, segment, "validity segment")),
+	    : handle(std::move(handle_p)), reader(CreateCompressionSegmentReader(handle, segment, "validity segment")),
 	      block_id(segment.GetBlockHandle()->BlockId()) {
 	}
 

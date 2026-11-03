@@ -97,7 +97,7 @@ public:
 	};
 
 	static SegmentLayout ReadSegmentLayout(const BufferHandle &handle, ColumnSegment &segment, idx_t count) {
-		auto reader = CompressionSegmentReader::FromSegment(handle, segment, "ALP segment");
+		auto reader = CreateCompressionSegmentReader(handle, segment, "ALP segment");
 		auto metadata_end = reader.template Read<METADATA_POINTER_TYPE>();
 		if (metadata_end < AlpConstants::HEADER_SIZE) {
 			ThrowAlpMetadataBeforeHeader();

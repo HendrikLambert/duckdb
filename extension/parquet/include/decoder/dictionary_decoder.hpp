@@ -12,7 +12,7 @@
 
 #include "duckdb.hpp"
 #include "parquet_rle_bp_decoder.hpp"
-#include "resizable_buffer.hpp"
+#include "duckdb/common/reusable_buffer.hpp"
 #include "duckdb/common/optional_ptr.hpp"
 #include "duckdb/common/typedefs.hpp"
 #include "duckdb/common/types.hpp"
@@ -24,7 +24,7 @@ namespace duckdb {
 class ColumnReader;
 struct TableFilterState;
 class DictionaryEntry;
-class ResizeableBuffer;
+class ReusableBuffer;
 class Vector;
 
 class DictionaryDecoder {
@@ -53,7 +53,8 @@ private:
 
 private:
 	ColumnReader &reader;
-	ResizeableBuffer &offset_buffer;
+	ReusableBuffer &offset_buffer;
+	unsafe_array_ptr<uint32_t> offsets {nullptr, 0};
 	unique_ptr<RleBpDecoder> dict_decoder;
 	SelectionVector valid_sel;
 	SelectionVector dictionary_selection_vector;

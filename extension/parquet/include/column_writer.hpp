@@ -41,7 +41,6 @@ class ColumnWriterPageState;
 class PrimitiveColumnWriterState;
 struct ChildFieldIDs;
 struct ShreddingType;
-class ResizeableBuffer;
 class ParquetBloomFilter;
 class AllocatedData;
 class BoundReferenceExpression;

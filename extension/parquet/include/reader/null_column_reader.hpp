@@ -20,10 +20,10 @@ public:
 public:
 	NullColumnReader(const ParquetReader &reader, const ParquetColumnSchema &schema) : ColumnReader(reader, schema) {};
 
-	shared_ptr<ResizeableBuffer> dict;
+	shared_ptr<ReusableBuffer> dict;
 
 public:
-	void Plain(ByteBuffer &plain_data, uint8_t *defines, uint64_t num_values, idx_t result_offset,
+	void Plain(BufferReader &plain_data, uint8_t *defines, uint64_t num_values, idx_t result_offset,
 	           Vector &result) override {
 		(void)defines;
 		(void)plain_data;

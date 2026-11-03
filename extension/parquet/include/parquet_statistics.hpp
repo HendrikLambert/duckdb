@@ -14,7 +14,8 @@
 #include "duckdb.hpp"
 #include "duckdb/storage/statistics/base_statistics.hpp"
 #include "parquet_types.h"
-#include "resizable_buffer.hpp"
+#include "duckdb/common/allocator.hpp"
+#include "duckdb/common/array_ptr.hpp"
 #include "duckdb/common/assert.hpp"
 #include "duckdb/common/typedefs.hpp"
 #include "duckdb/common/types/value.hpp"
@@ -46,7 +47,6 @@ using duckdb_parquet::SchemaElement;
 
 struct LogicalType;
 struct ParquetColumnSchema;
-class ResizeableBuffer;
 
 enum class ParquetIntervalBloomFilterVersion : uint8_t { NONE, NORMALIZED_V1 };
 
@@ -94,15 +94,15 @@ class ParquetBloomFilter {
 
 public:
 	ParquetBloomFilter(idx_t num_entries, double bloom_filter_false_positive_ratio);
-	ParquetBloomFilter(unique_ptr<ResizeableBuffer> data_p);
+	ParquetBloomFilter(AllocatedData data_p);
 	void FilterInsert(uint64_t x);
 	bool FilterCheck(uint64_t x);
 	void Shrink(idx_t new_block_count);
 	double OneRatio();
-	ResizeableBuffer *Get();
+	unsafe_array_ptr<const uint8_t> Get() const;
 
 private:
-	unique_ptr<ResizeableBuffer> data;
+	AllocatedData data;
 	idx_t block_count;
 };
 

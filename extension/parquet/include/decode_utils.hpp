@@ -10,7 +10,7 @@
 
 #include "duckdb/common/helper.hpp"
 #include "duckdb/common/bitpacking.hpp"
-#include "resizable_buffer.hpp"
+#include "duckdb/common/buffer_reader.hpp"
 
 namespace duckdb {
 
@@ -33,7 +33,7 @@ private:
 
 public:
 	template <class T>
-	static void BitUnpack(ByteBuffer &src, bitpacking_width_t &bitpack_pos, T *dst, idx_t count,
+	static void BitUnpack(BufferReader &src, bitpacking_width_t &bitpack_pos, T *dst, idx_t count,
 	                      const bitpacking_width_t width) {
 		CheckWidth(width);
 		if (width > sizeof(T) * BITPACK_DLEN) {
@@ -42,7 +42,7 @@ public:
 			                  width, sizeof(T) * BITPACK_DLEN);
 		}
 		const auto mask = BITPACK_MASKS[width];
-		src.available(count * width / BITPACK_DLEN); // check if buffer has enough space available once
+		src.CheckForwardRead(count * width / BITPACK_DLEN); // check if buffer has enough space available once
 		if (bitpack_pos == 0 && count >= BitpackingPrimitives::BITPACKING_ALGORITHM_GROUP_SIZE) {
 			idx_t remainder = count % BitpackingPrimitives::BITPACKING_ALGORITHM_GROUP_SIZE;
 			idx_t aligned_count = count - remainder;
@@ -51,22 +51,22 @@ public:
 			count = remainder;
 		}
 		for (idx_t i = 0; i < count; i++) {
-			auto val = (src.unsafe_get<uint8_t>() >> bitpack_pos) & mask;
+			auto val = (src.UnsafeGet<uint8_t>() >> bitpack_pos) & mask;
 			bitpack_pos += width;
 			while (bitpack_pos > BITPACK_DLEN) {
-				src.unsafe_inc(1);
-				val |= (static_cast<T>(src.unsafe_get<uint8_t>())
-				        << static_cast<T>(BITPACK_DLEN - (bitpack_pos - width))) &
-				       mask;
+				src.UnsafeSkip(1);
+				val |=
+				    (static_cast<T>(src.UnsafeGet<uint8_t>()) << static_cast<T>(BITPACK_DLEN - (bitpack_pos - width))) &
+				    mask;
 				bitpack_pos -= BITPACK_DLEN;
 			}
 			dst[i] = val;
 		}
 	}
 
-	static void Skip(ByteBuffer &src, bitpacking_width_t &bitpack_pos, idx_t count, const bitpacking_width_t width) {
+	static void Skip(BufferReader &src, bitpacking_width_t &bitpack_pos, idx_t count, const bitpacking_width_t width) {
 		CheckWidth(width);
-		src.available(count * width / BITPACK_DLEN); // check if buffer has enough space available once
+		src.CheckForwardRead(count * width / BITPACK_DLEN); // check if buffer has enough space available once
 		if (bitpack_pos == 0 && count >= BitpackingPrimitives::BITPACKING_ALGORITHM_GROUP_SIZE) {
 			idx_t remainder = count % BitpackingPrimitives::BITPACKING_ALGORITHM_GROUP_SIZE;
 			idx_t aligned_count = count - remainder;
@@ -78,7 +78,7 @@ public:
 			bitpack_pos = UnsafeNumericCast<bitpacking_width_t>(total_bits);
 		} else {
 			const idx_t bytes_to_advance = (total_bits - 1) / BITPACK_DLEN;
-			src.unsafe_inc(bytes_to_advance);
+			src.UnsafeSkip(bytes_to_advance);
 			bitpack_pos = UnsafeNumericCast<bitpacking_width_t>(total_bits - bytes_to_advance * BITPACK_DLEN);
 		}
 	}
@@ -91,7 +91,7 @@ public:
 	}
 
 	template <class T>
-	static void BitUnpackAlignedInternal(ByteBuffer &src, T *dst, const idx_t count, const bitpacking_width_t width) {
+	static void BitUnpackAlignedInternal(BufferReader &src, T *dst, const idx_t count, const bitpacking_width_t width) {
 		D_ASSERT(count % BitpackingPrimitives::BITPACKING_ALGORITHM_GROUP_SIZE == 0);
 		if (width > sizeof(T) * BITPACK_DLEN) {
 			throw IOException("The width (%d) of the bitpacked data exceeds the maximum width (%d) for "
@@ -99,10 +99,10 @@ public:
 			                  width, sizeof(T) * BITPACK_DLEN);
 		}
 
-		if (cast_pointer_to_uint64(src.ptr) % sizeof(T) == 0) {
+		if (cast_pointer_to_uint64(src.RemainingBytes().data()) % sizeof(T) == 0) {
 			// Fast path: aligned
-			BitpackingPrimitives::UnPackBuffer<T>(data_ptr_cast(dst), src.ptr, count, width);
-			src.unsafe_inc(count * width / BITPACK_DLEN);
+			BitpackingPrimitives::UnPackBuffer<T>(data_ptr_cast(dst), src.RemainingBytes().data(), count, width);
+			src.UnsafeSkip(count * width / BITPACK_DLEN);
 			return;
 		}
 
@@ -113,36 +113,36 @@ public:
 			T aligned_data[BitpackingPrimitives::BITPACKING_ALGORITHM_GROUP_SIZE];
 
 			// Copy over to aligned buffer
-			memcpy(aligned_data, src.ptr, next_read);
+			memcpy(aligned_data, src.RemainingBytes().data(), next_read);
 
 			// Unpack
 			BitpackingPrimitives::UnPackBlock<T>(data_ptr_cast(dst), data_ptr_cast(aligned_data), width, true);
 
-			src.unsafe_inc(next_read);
+			src.UnsafeSkip(next_read);
 			dst += BitpackingPrimitives::BITPACKING_ALGORITHM_GROUP_SIZE;
 		}
 	}
 
 	template <class T>
-	static void BitUnpackAligned(ByteBuffer &src, T *dst, const idx_t count, const bitpacking_width_t width) {
+	static void BitUnpackAligned(BufferReader &src, T *dst, const idx_t count, const bitpacking_width_t width) {
 		CheckWidth(width);
 		if (count % BitpackingPrimitives::BITPACKING_ALGORITHM_GROUP_SIZE != 0) {
 			throw InvalidInputException("Aligned bitpacking count must be a multiple of %llu",
 			                            BitpackingPrimitives::BITPACKING_ALGORITHM_GROUP_SIZE);
 		}
 		const auto read_size = count * width / BITPACK_DLEN;
-		src.available(read_size); // check if buffer has enough space available once
+		src.CheckForwardRead(read_size); // check if buffer has enough space available once
 		BitUnpackAlignedInternal(src, dst, count, width);
 	}
 
-	static void SkipAligned(ByteBuffer &src, const idx_t count, const bitpacking_width_t width) {
+	static void SkipAligned(BufferReader &src, const idx_t count, const bitpacking_width_t width) {
 		CheckWidth(width);
 		if (count % BitpackingPrimitives::BITPACKING_ALGORITHM_GROUP_SIZE != 0) {
 			throw InvalidInputException("Aligned bitpacking count must be a multiple of %llu",
 			                            BitpackingPrimitives::BITPACKING_ALGORITHM_GROUP_SIZE);
 		}
 		const auto read_size = count * width / BITPACK_DLEN;
-		src.inc(read_size);
+		src.Skip(read_size);
 	}
 
 	//===--------------------------------------------------------------------===//
@@ -207,15 +207,15 @@ public:
 	}
 
 	template <class T, bool CHECKED = true>
-	static T VarintDecode(ByteBuffer &buf) {
+	static T VarintDecode(BufferReader &buf) {
 		T result = 0;
 		uint8_t shift = 0;
 		while (true) {
 			uint8_t byte;
 			if (CHECKED) {
-				byte = buf.read<uint8_t>();
+				byte = buf.Read<uint8_t>();
 			} else {
-				byte = buf.unsafe_read<uint8_t>();
+				byte = buf.UnsafeRead<uint8_t>();
 			}
 			result |= T(byte & 127) << shift;
 			if ((byte & 128) == 0) {

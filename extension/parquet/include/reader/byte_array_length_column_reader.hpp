@@ -16,7 +16,7 @@
 #include "duckdb/common/typedefs.hpp"
 #include "duckdb/common/types.hpp"
 #include "duckdb/common/shared_ptr_ipp.hpp"
-#include "resizable_buffer.hpp"
+#include "duckdb/common/buffer_reader.hpp"
 
 namespace duckdb {
 class Vector;
@@ -38,15 +38,15 @@ public:
 	}
 
 protected:
-	void Plain(ByteBuffer &plain_data, uint8_t *defines, idx_t num_values, idx_t result_offset,
+	void Plain(BufferReader &plain_data, uint8_t *defines, idx_t num_values, idx_t result_offset,
 	           Vector &result) override {
 		throw NotImplementedException("ByteArrayLengthColumnReader requires shared-buffer Plain overload");
 	}
-	void Plain(shared_ptr<ResizeableBuffer> &plain_data, uint8_t *defines, idx_t num_values, idx_t result_offset,
-	           Vector &result) override;
-	void PlainSkip(ByteBuffer &plain_data, uint8_t *defines, idx_t num_values) override;
-	void PlainSelect(shared_ptr<ResizeableBuffer> &plain_data, uint8_t *defines, idx_t num_values, Vector &result,
-	                 const SelectionVector &sel, idx_t count) override;
+	void Plain(BufferReader &plain_data, const shared_ptr<ReusableBuffer> &owner, uint8_t *defines, idx_t num_values,
+	           idx_t result_offset, Vector &result) override;
+	void PlainSkip(BufferReader &plain_data, uint8_t *defines, idx_t num_values) override;
+	void PlainSelect(BufferReader &plain_data, const shared_ptr<ReusableBuffer> &owner, uint8_t *defines,
+	                 idx_t num_values, Vector &result, const SelectionVector &sel, idx_t count) override;
 
 	bool SupportsDirectFilter() const override {
 		return true;
@@ -58,22 +58,21 @@ protected:
 
 struct ByteArrayLengthValueConversion {
 	template <bool CHECKED>
-	static int64_t PlainRead(ByteBuffer &plain_data, ColumnReader &reader) {
+	static int64_t PlainRead(BufferReader &plain_data, ColumnReader &reader) {
 		auto &r = reader.Cast<ByteArrayLengthColumnReader>();
-		const uint32_t len = r.fixed_width_string_length == DConstants::INVALID_INDEX ? plain_data.read<uint32_t>()
+		const uint32_t len = r.fixed_width_string_length == DConstants::INVALID_INDEX ? plain_data.Read<uint32_t>()
 		                                                                              : r.fixed_width_string_length;
-		plain_data.available(len);
-		plain_data.inc(len);
+		plain_data.Skip(len);
 		return static_cast<int64_t>(len);
 	}
 	template <bool CHECKED>
-	static void PlainSkip(ByteBuffer &plain_data, ColumnReader &reader) {
+	static void PlainSkip(BufferReader &plain_data, ColumnReader &reader) {
 		auto &r = reader.Cast<ByteArrayLengthColumnReader>();
-		const uint32_t len = r.fixed_width_string_length == DConstants::INVALID_INDEX ? plain_data.read<uint32_t>()
+		const uint32_t len = r.fixed_width_string_length == DConstants::INVALID_INDEX ? plain_data.Read<uint32_t>()
 		                                                                              : r.fixed_width_string_length;
-		plain_data.inc(len);
+		plain_data.Skip(len);
 	}
-	static bool PlainAvailable(const ByteBuffer &, const idx_t) {
+	static bool PlainAvailable(const BufferReader &, const idx_t) {
 		return false;
 	}
 	static idx_t PlainConstantSize() {

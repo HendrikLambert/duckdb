@@ -1,0 +1,40 @@
+# name: benchmark/parquet/buffer_reader/dictionary_scan.benchmark.in
+# description: Scan or filter dictionary-encoded strings with mixed NULLs
+# group: [buffer_reader]
+
+name Parquet Buffer Reader ${CASE}
+group parquet
+subgroup buffer_reader
+
+require parquet
+
+cache_file buffer_reader_dictionary_strings_200m.parquet
+
+load
+COPY (
+    SELECT CASE WHEN i % 1000 < 100 THEN NULL
+                ELSE 'v' || lpad(((i * 37) % 100)::VARCHAR, 3, '0') END AS s
+    FROM range(200000000) t(i)
+) TO '${BENCHMARK_DIR}/buffer_reader_dictionary_strings_200m.parquet'
+(FORMAT PARQUET, COMPRESSION UNCOMPRESSED, PARQUET_VERSION V1,
+ DICTIONARY_SIZE_LIMIT 1024, ROW_GROUP_SIZE 131072, DATA_PAGE_SIZE_LIMIT 1048576,
+ WRITE_PAGE_INDEX false, WRITE_BLOOM_FILTER false);
+
+assert I
+SELECT count(*) > 0
+   AND bool_and(type = 'BYTE_ARRAY')
+   AND bool_and(compression = 'UNCOMPRESSED')
+   AND bool_and(contains(encodings, 'DICTIONARY'))
+   AND sum(num_values) = 200000000
+   AND sum(stats_null_count) = 20000000
+FROM parquet_metadata('${BENCHMARK_DIR}/buffer_reader_dictionary_strings_200m.parquet');
+----
+true
+
+run
+SELECT count(s), max(s)
+FROM '${BENCHMARK_DIR}/buffer_reader_dictionary_strings_200m.parquet'
+WHERE ${PREDICATE};
+
+result II
+${EXPECTED_COUNT}	${EXPECTED_MAX}

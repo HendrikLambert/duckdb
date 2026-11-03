@@ -387,22 +387,22 @@ bool ColumnReader::AllValuesAreNull() const {
 	return chunk_meta.statistics.null_count == chunk_meta.num_values;
 }
 
-void ColumnReader::PlainSkip(ByteBuffer &plain_data, uint8_t *defines, idx_t num_values) {
+void ColumnReader::PlainSkip(BufferReader &plain_data, uint8_t *defines, idx_t num_values) {
 	throw NotImplementedException("PlainSkip not implemented");
 }
 
-void ColumnReader::Plain(ByteBuffer &plain_data, uint8_t *defines, idx_t num_values, // NOLINT
+void ColumnReader::Plain(BufferReader &plain_data, uint8_t *defines, idx_t num_values, // NOLINT
                          idx_t result_offset, Vector &result) {
 	throw NotImplementedException("Plain not implemented");
 }
 
-void ColumnReader::Plain(shared_ptr<ResizeableBuffer> &plain_data, uint8_t *defines, idx_t num_values,
-                         idx_t result_offset, Vector &result) {
-	Plain(*plain_data, defines, num_values, result_offset, result);
+void ColumnReader::Plain(BufferReader &plain_data, const shared_ptr<ReusableBuffer> &owner, uint8_t *defines,
+                         idx_t num_values, idx_t result_offset, Vector &result) {
+	Plain(plain_data, defines, num_values, result_offset, result);
 }
 
-void ColumnReader::PlainSelect(shared_ptr<ResizeableBuffer> &plain_data, uint8_t *defines, idx_t num_values,
-                               Vector &result, const SelectionVector &sel, idx_t count) {
+void ColumnReader::PlainSelect(BufferReader &plain_data, const shared_ptr<ReusableBuffer> &owner, uint8_t *defines,
+                               idx_t num_values, Vector &result, const SelectionVector &sel, idx_t count) {
 	throw NotImplementedException("PlainSelect not implemented");
 }
 
@@ -528,7 +528,8 @@ void ColumnReader::PrepareRead(optional_ptr<const TableFilter> filter, optional_
 	encoding = ColumnEncoding::INVALID;
 	defined_decoder.reset();
 	page_is_filtered_out = false;
-	block.reset();
+	block = BufferReader();
+	block_buffer.reset();
 	page_header_arena.Reset();
 	PageHeader page_hdr(page_header_arena);
 	auto &trans = reinterpret_cast<ThriftFileTransport &>(*protocol->getTransport());
@@ -602,7 +603,7 @@ void ColumnReader::ResetPage() {
 void ColumnReader::PreparePageV2(PageHeader &page_hdr) {
 	D_ASSERT(page_hdr.type == PageType::DATA_PAGE_V2);
 
-	AllocateBlock(NumericCast<idx_t>(page_hdr.uncompressed_page_size) + 1);
+	auto page_data = AllocateBlock(NumericCast<idx_t>(page_hdr.uncompressed_page_size) + 1);
 	const auto page_body_size = GetPageBodySize(page_hdr);
 	bool uncompressed = false;
 	if (page_hdr.data_page_header_v2.__isset.is_compressed && !page_hdr.data_page_header_v2.is_compressed) {
@@ -620,7 +621,7 @@ void ColumnReader::PreparePageV2(PageHeader &page_hdr) {
 		uncompressed = true;
 	}
 	if (uncompressed) {
-		ReadData(block->ptr, page_body_size, page_hdr.type);
+		ReadData(page_data.data(), page_body_size, page_hdr.type);
 		return;
 	}
 
@@ -657,10 +658,10 @@ void ColumnReader::PreparePageV2(PageHeader &page_hdr) {
 	}
 
 	// only the values are compressed, and an encrypted page body is a single module, so the body is read at once
-	ResizeableBuffer page_buffer;
-	page_buffer.resize(GetAllocator(), page_body_size + 1);
-	ReadData(page_buffer.ptr, page_body_size, page_hdr.type);
-	memcpy(block->ptr, page_buffer.ptr, uncompressed_bytes);
+	ReusableBuffer page_buffer;
+	auto page_bytes = page_buffer.Allocate(GetAllocator(), page_body_size + 1);
+	ReadData(page_bytes.data(), page_body_size, page_hdr.type);
+	memcpy(page_data.data(), page_bytes.data(), uncompressed_bytes);
 
 	auto compressed_bytes = page_body_size - uncompressed_bytes;
 
@@ -674,8 +675,8 @@ void ColumnReader::PreparePageV2(PageHeader &page_hdr) {
 	}
 
 	if (compressed_bytes > 0) {
-		DecompressInternal(chunk->meta_data.codec, page_buffer.ptr + uncompressed_bytes, compressed_bytes,
-		                   block->ptr + uncompressed_bytes, page_hdr.uncompressed_page_size - uncompressed_bytes);
+		DecompressInternal(chunk->meta_data.codec, page_bytes.data() + uncompressed_bytes, compressed_bytes,
+		                   page_data.data() + uncompressed_bytes, page_hdr.uncompressed_page_size - uncompressed_bytes);
 	}
 }
 
@@ -701,16 +702,15 @@ uint32_t ColumnReader::GetPageBodySize(const PageHeader &page_hdr) const {
 	return page_body_size;
 }
 
-void ColumnReader::AllocateBlock(idx_t size) {
-	if (!block) {
-		block = make_shared_ptr<ResizeableBuffer>(GetAllocator(), size);
-	} else {
-		block->resize(GetAllocator(), size);
-	}
+unsafe_array_ptr<uint8_t> ColumnReader::AllocateBlock(idx_t size) {
+	block_buffer = make_shared_ptr<ReusableBuffer>();
+	auto data = block_buffer->Allocate(GetAllocator(), size);
+	block = BufferReader(data, "Parquet page");
+	return data;
 }
 
 void ColumnReader::PreparePage(PageHeader &page_hdr) {
-	AllocateBlock(NumericCast<idx_t>(page_hdr.uncompressed_page_size) + 1);
+	auto page_data = AllocateBlock(NumericCast<idx_t>(page_hdr.uncompressed_page_size) + 1);
 	const auto compressed_page_size = GetPageBodySize(page_hdr);
 
 	if (chunk->meta_data.codec == CompressionCodec::UNCOMPRESSED) {
@@ -722,15 +722,15 @@ void ColumnReader::PreparePage(PageHeader &page_hdr) {
 			    page_hdr.uncompressed_page_size, compressed_page_size);
 			// LCOV_EXCL_STOP
 		}
-		ReadData(block->ptr, compressed_page_size, page_hdr.type);
+		ReadData(page_data.data(), compressed_page_size, page_hdr.type);
 		return;
 	}
 
-	ResizeableBuffer compressed_buffer;
-	compressed_buffer.resize(GetAllocator(), compressed_page_size + 1);
-	ReadData(compressed_buffer.ptr, compressed_page_size, page_hdr.type);
+	ReusableBuffer compressed_buffer;
+	auto compressed_data = compressed_buffer.Allocate(GetAllocator(), compressed_page_size + 1);
+	ReadData(compressed_data.data(), compressed_page_size, page_hdr.type);
 
-	DecompressInternal(chunk->meta_data.codec, compressed_buffer.ptr, compressed_page_size, block->ptr,
+	DecompressInternal(chunk->meta_data.codec, compressed_data.data(), compressed_page_size, page_data.data(),
 	                   page_hdr.uncompressed_page_size);
 }
 
@@ -878,23 +878,21 @@ void ColumnReader::PrepareDataPage(PageHeader &page_hdr) {
 	auto page_encoding = is_v1 ? v1_header.encoding : v2_header.encoding;
 
 	if (HasRepeats()) {
-		uint32_t rep_length = is_v1 ? block->read<uint32_t>() : v2_header.repetition_levels_byte_length;
-		block->available(rep_length);
-		repeated_decoder =
-		    make_uniq<RleBpDecoder>(block->ptr, rep_length, RleBpDecoder::ComputeBitWidthFromMaxValue(MaxRepeat()));
-		block->inc(rep_length);
+		uint32_t rep_length = is_v1 ? block.Read<uint32_t>() : v2_header.repetition_levels_byte_length;
+		auto rep_bytes = block.ReadBytes(rep_length);
+		repeated_decoder = make_uniq<RleBpDecoder>(rep_bytes.data(), rep_length,
+		                                           RleBpDecoder::ComputeBitWidthFromMaxValue(MaxRepeat()));
 	} else if (is_v2 && v2_header.repetition_levels_byte_length > 0) {
-		block->inc(v2_header.repetition_levels_byte_length);
+		block.Skip(v2_header.repetition_levels_byte_length);
 	}
 
 	if (HasDefines()) {
-		uint32_t def_length = is_v1 ? block->read<uint32_t>() : v2_header.definition_levels_byte_length;
-		block->available(def_length);
-		defined_decoder =
-		    make_uniq<RleBpDecoder>(block->ptr, def_length, RleBpDecoder::ComputeBitWidthFromMaxValue(MaxDefine()));
-		block->inc(def_length);
+		uint32_t def_length = is_v1 ? block.Read<uint32_t>() : v2_header.definition_levels_byte_length;
+		auto def_bytes = block.ReadBytes(def_length);
+		defined_decoder = make_uniq<RleBpDecoder>(def_bytes.data(), def_length,
+		                                          RleBpDecoder::ComputeBitWidthFromMaxValue(MaxDefine()));
 	} else if (is_v2 && v2_header.definition_levels_byte_length > 0) {
-		block->inc(v2_header.definition_levels_byte_length);
+		block.Skip(v2_header.definition_levels_byte_length);
 	}
 
 	switch (page_encoding) {
@@ -962,7 +960,7 @@ idx_t ColumnReader::ReadPageHeaders(idx_t max_read, optional_ptr<const TableFilt
 }
 
 bool ColumnReader::PrepareRead(idx_t read_now, data_ptr_t define_out, data_ptr_t repeat_out, idx_t result_offset) {
-	D_ASSERT(block);
+	D_ASSERT(block_buffer);
 
 	D_ASSERT(read_now + result_offset <= STANDARD_VECTOR_SIZE);
 	D_ASSERT(!page_is_filtered_out);
@@ -1032,7 +1030,7 @@ void ColumnReader::ReadData(idx_t read_now, data_ptr_t define_out, data_ptr_t re
 		rle_decoder.Read(define_ptr, read_now, result, result_offset);
 		break;
 	case ColumnEncoding::DELTA_LENGTH_BYTE_ARRAY:
-		delta_length_byte_array_decoder.Read(block, define_ptr, read_now, result, result_offset);
+		delta_length_byte_array_decoder.Read(block, block_buffer, define_ptr, read_now, result, result_offset);
 		break;
 	case ColumnEncoding::DELTA_BYTE_ARRAY:
 		delta_byte_array_decoder.Read(define_ptr, read_now, result, result_offset);
@@ -1041,7 +1039,7 @@ void ColumnReader::ReadData(idx_t read_now, data_ptr_t define_out, data_ptr_t re
 		byte_stream_split_decoder.Read(define_ptr, read_now, result, result_offset);
 		break;
 	default:
-		Plain(block, define_ptr, read_now, result_offset, result);
+		Plain(block, block_buffer, define_ptr, read_now, result_offset, result);
 		break;
 	}
 	page_rows_available -= read_now;
@@ -1122,7 +1120,7 @@ void ColumnReader::DirectSelect(ColumnReaderInput &input, Vector &result, const 
 	if (read_now == to_read && encoding == ColumnEncoding::PLAIN) {
 		const auto all_valid = PrepareRead(read_now, define_out, repeat_out, 0);
 		const auto define_ptr = all_valid ? nullptr : static_cast<uint8_t *>(define_out);
-		PlainSelect(block, define_ptr, read_now, result, sel, approved_tuple_count);
+		PlainSelect(block, block_buffer, define_ptr, read_now, result, sel, approved_tuple_count);
 
 		page_rows_available -= read_now;
 		FinishRead(to_read);
@@ -1237,7 +1235,7 @@ void ColumnReader::ApplyPendingSkips(data_ptr_t define_out, data_ptr_t repeat_ou
 			byte_stream_split_decoder.Skip(define_ptr, skip_now);
 			break;
 		default:
-			PlainSkip(*block, define_ptr, skip_now);
+			PlainSkip(block, define_ptr, skip_now);
 			break;
 		}
 		page_rows_available -= skip_now;

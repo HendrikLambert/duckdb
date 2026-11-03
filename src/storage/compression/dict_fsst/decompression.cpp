@@ -105,7 +105,7 @@ string_t CompressedStringScanState::FetchStringFromDict(Vector &result, uint32_t
 
 CompressedStringScanState::SegmentLayout CompressedStringScanState::ReadLayout(const BufferHandle &handle,
                                                                                const ColumnSegment &segment) {
-	auto reader = CompressionSegmentReader::FromSegment(handle, segment, "DICT_FSST segment");
+	auto reader = CreateCompressionSegmentReader(handle, segment, "DICT_FSST segment");
 
 	// Load header values
 	const auto header = reader.Read<dict_fsst_compression_header_t>();

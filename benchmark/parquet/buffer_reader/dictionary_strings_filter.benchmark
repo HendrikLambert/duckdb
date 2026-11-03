@@ -1,0 +1,9 @@
+# name: benchmark/parquet/buffer_reader/dictionary_strings_filter.benchmark
+# description: Dictionary string filter selecting 10% of non-NULL values
+# group: [buffer_reader]
+
+template benchmark/parquet/buffer_reader/dictionary_scan.benchmark.in
+CASE=dictionary_strings_filter
+PREDICATE=s < 'v010'
+EXPECTED_COUNT=18000000
+EXPECTED_MAX=v009

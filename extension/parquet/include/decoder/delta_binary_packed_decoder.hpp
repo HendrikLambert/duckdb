@@ -12,13 +12,13 @@
 
 #include "duckdb.hpp"
 #include "parquet_dbp_decoder.hpp"
-#include "resizable_buffer.hpp"
+#include "duckdb/common/reusable_buffer.hpp"
 #include "duckdb/common/typedefs.hpp"
 #include "duckdb/common/unique_ptr.hpp"
 
 namespace duckdb {
 class ColumnReader;
-class ResizeableBuffer;
+class ReusableBuffer;
 class Vector;
 
 class DeltaBinaryPackedDecoder {
@@ -32,7 +32,7 @@ public:
 
 private:
 	ColumnReader &reader;
-	ResizeableBuffer &decoded_data_buffer;
+	ReusableBuffer &decoded_data_buffer;
 	unique_ptr<DbpDecoder> dbp_decoder;
 };
 

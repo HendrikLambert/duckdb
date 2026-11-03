@@ -382,7 +382,7 @@ static void ValidateDictionaryEntry(const int32_t current_offset, const int32_t 
 }
 
 StringSegmentLayout StringSegmentLayout::Read(const BufferHandle &handle, const ColumnSegment &segment) {
-	auto reader = CompressionSegmentReader::FromSegment(handle, segment, "uncompressed string segment");
+	auto reader = CreateCompressionSegmentReader(handle, segment, "uncompressed string segment");
 	// Appends change the dictionary size, so reading it during a scan would race.
 	// The dictionary end does not change during appends, so use that instead.
 	auto dictionary_end = NumericCast<idx_t>(reader.Get<uint32_t>(sizeof(uint32_t)));

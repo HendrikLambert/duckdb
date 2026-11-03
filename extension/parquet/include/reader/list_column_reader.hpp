@@ -50,8 +50,8 @@ protected:
 
 private:
 	unique_ptr<ColumnReader> child_column_reader;
-	ResizeableBuffer child_defines;
-	ResizeableBuffer child_repeats;
+	AllocatedData child_defines;
+	AllocatedData child_repeats;
 	uint8_t *child_defines_ptr;
 	uint8_t *child_repeats_ptr;
 

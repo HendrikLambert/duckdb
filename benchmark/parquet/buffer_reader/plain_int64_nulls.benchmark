@@ -1,0 +1,12 @@
+# name: benchmark/parquet/buffer_reader/plain_int64_nulls.benchmark
+# description: PLAIN INT64 scan with 10% NULLs, exercising per-value reads
+# group: [buffer_reader]
+
+template benchmark/parquet/buffer_reader/numeric_scan.benchmark.in
+CASE=plain_int64_nulls
+VALUE=CASE WHEN i % 10 <> 0 THEN (i * 7919) % 1000000 ELSE NULL END
+VERSION=V1
+PHYSICAL_TYPE=INT64
+ENCODING=PLAIN
+NULL_COUNT=20000000
+EXPECTED_SUM=90000000000000

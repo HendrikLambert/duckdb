@@ -144,8 +144,7 @@ void UncompressedFunctions::FinalizeCompress(CompressionState &state_p) {
 //===--------------------------------------------------------------------===//
 struct FixedSizeScanState : public SegmentScanState {
 	explicit FixedSizeScanState(BufferHandle handle_p, const ColumnSegment &segment)
-	    : handle(std::move(handle_p)),
-	      reader(CompressionSegmentReader::FromSegment(handle, segment, "fixed-size segment")) {
+	    : handle(std::move(handle_p)), reader(CreateCompressionSegmentReader(handle, segment, "fixed-size segment")) {
 	}
 
 	BufferHandle handle;

@@ -341,7 +341,7 @@ struct RLEScanState : public SegmentScanState {
 	};
 
 	static SegmentLayout ReadSegmentLayout(const BufferHandle &handle, ColumnSegment &segment, idx_t segment_count) {
-		auto reader = CompressionSegmentReader::FromSegment(handle, segment, "RLE segment");
+		auto reader = CreateCompressionSegmentReader(handle, segment, "RLE segment");
 		auto rle_count_offset = reader.Read<uint64_t>();
 		if (rle_count_offset < RLEConstants::RLE_HEADER_SIZE || rle_count_offset > reader.Size()) {
 			ThrowRLECountOffsetInvalid();

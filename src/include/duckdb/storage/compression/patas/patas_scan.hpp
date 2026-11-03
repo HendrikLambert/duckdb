@@ -123,7 +123,7 @@ public:
 	};
 
 	static SegmentLayout ReadSegmentLayout(const BufferHandle &handle, ColumnSegment &segment, idx_t count) {
-		auto reader = CompressionSegmentReader::FromSegment(handle, segment, "Patas segment");
+		auto reader = CreateCompressionSegmentReader(handle, segment, "Patas segment");
 		auto metadata_end = reader.template Read<PatasPrimitives::METADATA_POINTER_TYPE>();
 		if (metadata_end < PatasPrimitives::HEADER_SIZE) {
 			ThrowPatasMetadataBeforeHeader();

@@ -38,7 +38,7 @@
 #include "parquet_file_metadata_cache.hpp"
 #include "parquet_rle_bp_decoder.hpp"
 #include "parquet_types.h"
-#include "resizable_buffer.hpp"
+#include "duckdb/common/allocator.hpp"
 #include "duckdb/execution/adaptive_filter.hpp"
 #include "duckdb/common/column_index.hpp"
 #include "duckdb/common/multi_file/multi_file_data.hpp"
@@ -239,8 +239,8 @@ public:
 	bool resuming_payload = false;
 	SelectionVector sel;
 
-	ResizeableBuffer define_buf;
-	ResizeableBuffer repeat_buf;
+	AllocatedData define_buf;
+	AllocatedData repeat_buf;
 
 	bool prefetch_mode = false;
 	//! Number of filter head counts, used for prefetching

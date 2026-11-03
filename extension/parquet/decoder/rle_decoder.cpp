@@ -10,7 +10,7 @@
 #include "duckdb/common/helper.hpp"
 #include "duckdb/common/shared_ptr_ipp.hpp"
 #include "duckdb/common/types.hpp"
-#include "resizable_buffer.hpp"
+#include "duckdb/common/reusable_buffer.hpp"
 
 namespace duckdb {
 class Vector;
@@ -23,19 +23,20 @@ void RLEDecoder::InitializePage() {
 		throw std::runtime_error("RLE encoding is only supported for boolean data");
 	}
 	auto &block = reader.block;
-	block->inc(sizeof(uint32_t));
-	rle_decoder = make_uniq<RleBpDecoder>(block->ptr, block->len, 1);
+	block.Skip(sizeof(uint32_t));
+	auto data = block.RemainingBytes();
+	rle_decoder = make_uniq<RleBpDecoder>(data.data(), data.size(), 1);
 }
 
 void RLEDecoder::Read(uint8_t *defines, idx_t read_count, Vector &result, idx_t result_offset) {
 	// RLE encoding for boolean
 	D_ASSERT(reader.Type().id() == LogicalTypeId::BOOLEAN);
 	idx_t valid_count = reader.GetValidCount(defines, read_count, result_offset);
-	decoded_data_buffer.reset();
-	decoded_data_buffer.resize(reader.reader.allocator, sizeof(bool) * valid_count);
-	rle_decoder->GetBatch<uint8_t>(decoded_data_buffer.ptr, valid_count);
-	reader.PlainTemplated<bool, TemplatedParquetValueConversion<bool>>(decoded_data_buffer, defines, read_count,
-	                                                                   result_offset, result);
+	auto data = decoded_data_buffer.Allocate(reader.reader.allocator, sizeof(bool) * valid_count);
+	rle_decoder->GetBatch<uint8_t>(data.data(), valid_count);
+	BufferReader input(data, "Parquet decoded values");
+	reader.PlainTemplated<bool, TemplatedParquetValueConversion<bool>>(input, defines, read_count, result_offset,
+	                                                                   result);
 }
 
 void RLEDecoder::Skip(uint8_t *defines, idx_t skip_count) {

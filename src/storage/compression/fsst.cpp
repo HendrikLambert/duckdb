@@ -609,7 +609,7 @@ struct FSSTScanState : public SegmentScanState {
 unique_ptr<SegmentScanState> FSSTStorage::StringInitScan(const QueryContext &context, ColumnSegment &segment) {
 	auto &buffer_manager = BufferManager::GetBufferManager(segment.GetDatabase());
 	auto handle = buffer_manager.Pin(context, segment.GetBlockHandle());
-	auto layout = FSSTScanState::ParseFSSTSegmentHeader(CompressionSegmentReader::FromSegment(handle, segment, "FSST"),
+	auto layout = FSSTScanState::ParseFSSTSegmentHeader(CreateCompressionSegmentReader(handle, segment, "FSST"),
 	                                                    segment.count.load());
 	auto decoder = make_buffer<duckdb_fsst_decoder_t>();
 	if (!FSSTScanState::TryImportSymbolTable(layout, decoder.get())) {

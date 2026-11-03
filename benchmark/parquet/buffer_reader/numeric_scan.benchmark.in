@@ -1,0 +1,38 @@
+# name: benchmark/parquet/buffer_reader/numeric_scan.benchmark.in
+# description: Scan a numeric Parquet column with a fixed encoding and NULL distribution
+# group: [buffer_reader]
+
+name Parquet Buffer Reader ${CASE}
+group parquet
+subgroup buffer_reader
+
+require parquet
+
+cache_file buffer_reader_${CASE}_200m.parquet
+
+load
+COPY (
+    SELECT ${VALUE} AS v
+    FROM range(200000000) t(i)
+) TO '${BENCHMARK_DIR}/buffer_reader_${CASE}_200m.parquet'
+(FORMAT PARQUET, COMPRESSION UNCOMPRESSED, PARQUET_VERSION ${VERSION},
+ DICTIONARY_SIZE_LIMIT 0, ROW_GROUP_SIZE 131072, DATA_PAGE_SIZE_LIMIT 1048576,
+ WRITE_PAGE_INDEX false, WRITE_BLOOM_FILTER false);
+
+assert I
+SELECT count(*) > 0
+   AND bool_and(type = '${PHYSICAL_TYPE}')
+   AND bool_and(compression = 'UNCOMPRESSED')
+   AND bool_and(contains(encodings, '${ENCODING}'))
+   AND bool_and(NOT contains(encodings, 'DICTIONARY'))
+   AND sum(num_values) = 200000000
+   AND sum(stats_null_count) = ${NULL_COUNT}
+FROM parquet_metadata('${BENCHMARK_DIR}/buffer_reader_${CASE}_200m.parquet');
+----
+true
+
+run
+SELECT sum(v) FROM '${BENCHMARK_DIR}/buffer_reader_${CASE}_200m.parquet';
+
+result I
+${EXPECTED_SUM}

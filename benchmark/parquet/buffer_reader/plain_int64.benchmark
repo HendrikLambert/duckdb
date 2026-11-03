@@ -1,0 +1,12 @@
+# name: benchmark/parquet/buffer_reader/plain_int64.benchmark
+# description: PLAIN INT64 scan without NULLs, exercising bulk copies
+# group: [buffer_reader]
+
+template benchmark/parquet/buffer_reader/numeric_scan.benchmark.in
+CASE=plain_int64
+VALUE=(i * 7919) % 1000000
+VERSION=V1
+PHYSICAL_TYPE=INT64
+ENCODING=PLAIN
+NULL_COUNT=0
+EXPECTED_SUM=99999900000000

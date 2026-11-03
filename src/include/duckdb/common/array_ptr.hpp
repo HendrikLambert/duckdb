@@ -47,6 +47,7 @@ private:
 };
 
 //! array_ptr is a non-owning (optionally) bounds-checked pointer to an array
+//! Empty views may have a null pointer.
 template <class DATA_TYPE, bool SAFE = true>
 class array_ptr { // NOLINT: match std naming style
 public:
@@ -86,7 +87,7 @@ private:
 public:
 	array_ptr(DATA_TYPE *ptr_p, idx_t count) : ptr(ptr_p), count(count) {
 		if (MemorySafety<SAFE>::ENABLED) {
-			AssertNotNull(!ptr);
+			AssertNotNull(!ptr && count != 0);
 		}
 	}
 	explicit array_ptr(DATA_TYPE &ref) : ptr(&ref), count(1) {
@@ -101,7 +102,7 @@ public:
 		if (MemorySafety<SAFE>::ENABLED) {
 			AssertSubArrayInBounds(offset, sub_count, count);
 		}
-		return array_ptr<DATA_TYPE, SAFE>(ptr + offset, sub_count);
+		return array_ptr<DATA_TYPE, SAFE>(offset == 0 ? ptr : ptr + offset, sub_count);
 	}
 
 	const DATA_TYPE &operator[](idx_t idx) const {

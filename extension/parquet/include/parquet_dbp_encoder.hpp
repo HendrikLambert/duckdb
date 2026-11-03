@@ -153,7 +153,7 @@ private:
 #ifdef DEBUG
 			// immediately verify that unpacking yields the input data
 			int64_t verification_data[NUMBER_OF_VALUES_IN_A_MINIBLOCK];
-			ByteBuffer byte_buffer(data_ptr_cast(data_packed), write_size);
+			BufferReader byte_buffer(data_ptr_cast(data_packed), write_size, "Parquet DBP verification");
 			bitpacking_width_t bitpack_pos = 0;
 			ParquetDecodeUtils::BitUnpack(byte_buffer, bitpack_pos, reinterpret_cast<uint64_t *>(verification_data),
 			                              NUMBER_OF_VALUES_IN_A_MINIBLOCK, width);

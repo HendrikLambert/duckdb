@@ -1,0 +1,9 @@
+# name: benchmark/parquet/buffer_reader/dictionary_strings.benchmark
+# description: Dictionary string scan with 100 distinct values and 10% NULLs
+# group: [buffer_reader]
+
+template benchmark/parquet/buffer_reader/dictionary_scan.benchmark.in
+CASE=dictionary_strings
+PREDICATE=true
+EXPECTED_COUNT=180000000
+EXPECTED_MAX=v099

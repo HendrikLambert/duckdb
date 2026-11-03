@@ -22,7 +22,7 @@
 #include "duckdb/common/vector/unified_vector_format.hpp"
 #include "duckdb/common/vector_operations/vector_operations.hpp"
 #include "duckdb/common/vector_size.hpp"
-#include "resizable_buffer.hpp"
+#include "duckdb/common/reusable_buffer.hpp"
 
 namespace duckdb {
 
@@ -50,7 +50,7 @@ void DictionaryDecoder::InitializeDictionary(idx_t new_dictionary_size, optional
 
 	// now read the non-NULL values from Parquet
 	if (dictionary_size > 0) {
-		reader.Plain(reader.block, nullptr, dictionary_size, 0, dictionary_data);
+		reader.Plain(reader.block, reader.block_buffer, nullptr, dictionary_size, 0, dictionary_data);
 	}
 
 	// immediately filter the dictionary, if applicable
@@ -75,9 +75,9 @@ void DictionaryDecoder::InitializeDictionary(idx_t new_dictionary_size, optional
 void DictionaryDecoder::InitializePage() {
 	// where is it otherwise??
 	auto &block = reader.block;
-	auto dict_width = block->read<uint8_t>();
-	dict_decoder = make_uniq<RleBpDecoder>(block->ptr, block->len, dict_width);
-	block->inc(block->len);
+	auto dict_width = block.Read<uint8_t>();
+	auto data = block.ReadBytes(block.Remaining());
+	dict_decoder = make_uniq<RleBpDecoder>(data.data(), data.size(), dict_width);
 }
 
 void DictionaryDecoder::ConvertDictToSelVec(uint32_t *offsets, const SelectionVector &rows, idx_t count) {
@@ -125,9 +125,10 @@ idx_t DictionaryDecoder::Read(uint8_t *defines, idx_t read_count, Vector &result
 		}
 	} else if (valid_count > 0) {
 		// for the valid entries - decode the offsets
-		offset_buffer.resize(reader.reader.allocator, sizeof(uint32_t) * valid_count);
-		dict_decoder->GetBatch<uint32_t>(offset_buffer.ptr, NumericCast<uint32_t>(valid_count));
-		ConvertDictToSelVec(reinterpret_cast<uint32_t *>(offset_buffer.ptr), valid_sel, valid_count);
+		auto data = offset_buffer.Allocate(reader.reader.allocator, sizeof(uint32_t) * valid_count);
+		offsets = unsafe_array_ptr<uint32_t>(reinterpret_cast<uint32_t *>(data.data()), valid_count);
+		dict_decoder->GetBatch<uint32_t>(data.data(), NumericCast<uint32_t>(valid_count));
+		ConvertDictToSelVec(offsets.data(), valid_sel, valid_count);
 	}
 #ifdef DEBUG
 	dictionary_selection_vector.Verify(read_count, dictionary_size + can_have_nulls);
@@ -195,8 +196,7 @@ void DictionaryDecoder::Filter(uint8_t *defines, const idx_t read_count, Vector 
 		    SelectionVector::SelectFromBoolean(filter_result.get(), &dictionary_selection_vector, read_count,
 		                                       array_ptr<sel_t>(new_sel.data(), new_sel.Capacity()));
 	} else {
-		auto offsets = reinterpret_cast<uint32_t *>(offset_buffer.ptr);
-		D_ASSERT(offsets);
+		D_ASSERT(offsets.size() == valid_count);
 		approved_tuple_count = 0;
 		for (idx_t idx = 0; idx < valid_count; idx++) {
 			auto row_idx = valid_sel.get_index(idx);

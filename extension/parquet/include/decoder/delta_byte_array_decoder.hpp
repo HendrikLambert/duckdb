@@ -12,14 +12,14 @@
 
 #include "duckdb.hpp"
 #include "parquet_dbp_decoder.hpp"
-#include "resizable_buffer.hpp"
+#include "duckdb/common/reusable_buffer.hpp"
 #include "duckdb/common/shared_ptr_ipp.hpp"
 #include "duckdb/common/typedefs.hpp"
 
 namespace duckdb {
 class ColumnReader;
 class Allocator;
-class ResizeableBuffer;
+class ReusableBuffer;
 class Vector;
 
 class DeltaByteArrayDecoder {
@@ -32,14 +32,15 @@ public:
 	void Read(uint8_t *defines, idx_t read_count, Vector &result, idx_t result_offset);
 	void Skip(uint8_t *defines, idx_t skip_count);
 
-	static void ReadDbpData(Allocator &allocator, ResizeableBuffer &buffer, ResizeableBuffer &result_buffer,
-	                        idx_t &value_count);
+	static unsafe_array_ptr<const uint32_t> ReadDbpData(Allocator &allocator, BufferReader &buffer,
+	                                                    ReusableBuffer &result_buffer);
 
 private:
 	ColumnReader &reader;
 
 	//! Decoded data in plain Parquet page format
-	shared_ptr<ResizeableBuffer> plain_data;
+	shared_ptr<ReusableBuffer> plain_data;
+	BufferReader plain_reader;
 };
 
 } // namespace duckdb

@@ -1,0 +1,39 @@
+# name: benchmark/parquet/buffer_reader/dlba_strings.benchmark
+# description: DELTA_LENGTH_BYTE_ARRAY long string scan with 10% NULLs
+# group: [buffer_reader]
+
+name Parquet Buffer Reader DLBA Strings
+group parquet
+subgroup buffer_reader
+
+require parquet
+
+cache_file buffer_reader_dlba_strings_50m.parquet
+
+load
+COPY (
+    SELECT CASE WHEN i % 10 = 0 THEN NULL
+                ELSE 'veryveryverylongstring_' || lpad(((i * 7919) % 1000000)::VARCHAR, 6, '0') END AS s
+    FROM range(50000000) t(i)
+) TO '${BENCHMARK_DIR}/buffer_reader_dlba_strings_50m.parquet'
+(FORMAT PARQUET, COMPRESSION UNCOMPRESSED, PARQUET_VERSION V2,
+ DICTIONARY_SIZE_LIMIT 0, ROW_GROUP_SIZE 131072, DATA_PAGE_SIZE_LIMIT 1048576,
+ WRITE_PAGE_INDEX false, WRITE_BLOOM_FILTER false);
+
+assert I
+SELECT count(*) > 0
+   AND bool_and(type = 'BYTE_ARRAY')
+   AND bool_and(compression = 'UNCOMPRESSED')
+   AND bool_and(contains(encodings, 'DELTA_LENGTH_BYTE_ARRAY'))
+   AND bool_and(NOT contains(encodings, 'DICTIONARY'))
+   AND sum(num_values) = 50000000
+   AND sum(stats_null_count) = 5000000
+FROM parquet_metadata('${BENCHMARK_DIR}/buffer_reader_dlba_strings_50m.parquet');
+----
+true
+
+run
+SELECT count(s), max(s) FROM '${BENCHMARK_DIR}/buffer_reader_dlba_strings_50m.parquet';
+
+result II
+45000000	veryveryverylongstring_999999

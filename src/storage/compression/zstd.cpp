@@ -1028,7 +1028,7 @@ public:
 };
 
 ZSTDScanState::SegmentLayout ZSTDScanState::ReadLayout(const BufferHandle &handle, const ColumnSegment &segment) {
-	auto reader = CompressionSegmentReader::FromSegment(handle, segment, "ZSTD segment");
+	auto reader = CreateCompressionSegmentReader(handle, segment, "ZSTD segment");
 	const auto vector_count = GetVectorCount(segment.count.load());
 
 	reader.Align(sizeof(page_id_t));

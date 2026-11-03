@@ -222,7 +222,7 @@ void BitsetContainerScanState::VerifyWrittenData() const {
 }
 
 RoaringScanState::SegmentLayout RoaringScanState::ReadLayout(const BufferHandle &handle, const ColumnSegment &segment) {
-	auto reader = CompressionSegmentReader::FromSegment(handle, segment, "Roaring segment");
+	auto reader = CreateCompressionSegmentReader(handle, segment, "Roaring segment");
 	const auto metadata_offset = reader.Read<idx_t>();
 	// The metadata offset is relative to the end of the header.
 	auto body = reader.ReadSubReader(reader.Remaining(), "Roaring segment body");

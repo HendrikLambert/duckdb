@@ -763,8 +763,7 @@ public:
 	}
 
 	explicit BitpackingScanState(BufferHandle handle_p, ColumnSegment &segment)
-	    : handle(std::move(handle_p)),
-	      reader(CompressionSegmentReader::FromSegment(handle, segment, "bitpacking segment")),
+	    : handle(std::move(handle_p)), reader(CreateCompressionSegmentReader(handle, segment, "bitpacking segment")),
 	      is_bool(segment.GetType().InternalType() == PhysicalType::BOOL), segment_count(segment.count.load()),
 	      group_count(segment_count / BITPACKING_METADATA_GROUP_SIZE +
 	                  (segment_count % BITPACKING_METADATA_GROUP_SIZE != 0)),

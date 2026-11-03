@@ -19,7 +19,7 @@
 #include "duckdb/common/typedefs.hpp"
 #include "duckdb/common/types.hpp"
 #include "duckdb/common/types/string_type.hpp"
-#include "resizable_buffer.hpp"
+#include "duckdb/common/buffer_reader.hpp"
 
 namespace duckdb {
 class ParquetReader;
@@ -72,18 +72,18 @@ public:
 	string_t VerifyString(const char *str_data, uint32_t str_len, bool is_varchar) const;
 	string_t VerifyString(const char *str_data, uint32_t str_len) const;
 
-	static void ReferenceBlock(Vector &result, shared_ptr<ResizeableBuffer> &block);
+	static void ReferenceBlock(Vector &result, const shared_ptr<ReusableBuffer> &block);
 
 protected:
-	void Plain(ByteBuffer &plain_data, uint8_t *defines, idx_t num_values, idx_t result_offset,
+	void Plain(BufferReader &plain_data, uint8_t *defines, idx_t num_values, idx_t result_offset,
 	           Vector &result) override {
 		throw NotImplementedException("StringColumnReader can only read plain data from a shared buffer");
 	}
-	void Plain(shared_ptr<ResizeableBuffer> &plain_data, uint8_t *defines, idx_t num_values, idx_t result_offset,
-	           Vector &result) override;
-	void PlainSkip(ByteBuffer &plain_data, uint8_t *defines, idx_t num_values) override;
-	void PlainSelect(shared_ptr<ResizeableBuffer> &plain_data, uint8_t *defines, idx_t num_values, Vector &result,
-	                 const SelectionVector &sel, idx_t count) override;
+	void Plain(BufferReader &plain_data, const shared_ptr<ReusableBuffer> &owner, uint8_t *defines, idx_t num_values,
+	           idx_t result_offset, Vector &result) override;
+	void PlainSkip(BufferReader &plain_data, uint8_t *defines, idx_t num_values) override;
+	void PlainSelect(BufferReader &plain_data, const shared_ptr<ReusableBuffer> &owner, uint8_t *defines,
+	                 idx_t num_values, Vector &result, const SelectionVector &sel, idx_t count) override;
 
 	bool SupportsDirectFilter() const override {
 		return true;
@@ -98,24 +98,21 @@ private:
 
 struct StringParquetValueConversion {
 	template <bool CHECKED>
-	static string_t PlainRead(ByteBuffer &plain_data, ColumnReader &reader) {
+	static string_t PlainRead(BufferReader &plain_data, ColumnReader &reader) {
 		auto &scr = reader.Cast<StringColumnReader>();
 		uint32_t str_len =
-		    scr.fixed_width_string_length == 0 ? plain_data.read<uint32_t>() : scr.fixed_width_string_length;
-		plain_data.available(str_len);
-		auto plain_str = char_ptr_cast(plain_data.ptr);
-		auto ret_str = scr.VerifyString(plain_str, str_len);
-		plain_data.inc(str_len);
-		return ret_str;
+		    scr.fixed_width_string_length == 0 ? plain_data.Read<uint32_t>() : scr.fixed_width_string_length;
+		auto data = plain_data.ReadBytes(str_len);
+		return scr.VerifyString(const_char_ptr_cast(data.data()), str_len);
 	}
 	template <bool CHECKED>
-	static void PlainSkip(ByteBuffer &plain_data, ColumnReader &reader) {
+	static void PlainSkip(BufferReader &plain_data, ColumnReader &reader) {
 		auto &scr = reader.Cast<StringColumnReader>();
 		uint32_t str_len =
-		    scr.fixed_width_string_length == 0 ? plain_data.read<uint32_t>() : scr.fixed_width_string_length;
-		plain_data.inc(str_len);
+		    scr.fixed_width_string_length == 0 ? plain_data.Read<uint32_t>() : scr.fixed_width_string_length;
+		plain_data.Skip(str_len);
 	}
-	static bool PlainAvailable(const ByteBuffer &plain_data, const idx_t count) {
+	static bool PlainAvailable(const BufferReader &plain_data, const idx_t count) {
 		return false;
 	}
 

@@ -22,26 +22,26 @@ struct UUIDValueConversion {
 	}
 
 	template <bool CHECKED>
-	static hugeint_t PlainRead(ByteBuffer &plain_data, ColumnReader &reader) {
+	static hugeint_t PlainRead(BufferReader &plain_data, ColumnReader &reader) {
 		if (CHECKED) {
-			plain_data.available(sizeof(hugeint_t));
+			plain_data.CheckForwardRead(sizeof(hugeint_t));
 		}
-		auto res = ReadParquetUUID(const_data_ptr_cast(plain_data.ptr));
-		plain_data.unsafe_inc(sizeof(hugeint_t));
+		auto res = ReadParquetUUID(plain_data.RemainingBytes().data());
+		plain_data.UnsafeSkip(sizeof(hugeint_t));
 		return res;
 	}
 
 	template <bool CHECKED>
-	static void PlainSkip(ByteBuffer &plain_data, ColumnReader &reader) {
+	static void PlainSkip(BufferReader &plain_data, ColumnReader &reader) {
 		if (CHECKED) {
-			plain_data.inc(sizeof(hugeint_t));
+			plain_data.Skip(sizeof(hugeint_t));
 		} else {
-			plain_data.unsafe_inc(sizeof(hugeint_t));
+			plain_data.UnsafeSkip(sizeof(hugeint_t));
 		}
 	}
 
-	static bool PlainAvailable(const ByteBuffer &plain_data, const idx_t count) {
-		return plain_data.check_available(count * sizeof(hugeint_t));
+	static bool PlainAvailable(const BufferReader &plain_data, const idx_t count) {
+		return plain_data.CanRead(count * sizeof(hugeint_t));
 	}
 
 	static idx_t PlainConstantSize() {

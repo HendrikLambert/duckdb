@@ -29,26 +29,26 @@ struct IntervalValueConversion {
 	}
 
 	template <bool CHECKED>
-	static interval_t PlainRead(ByteBuffer &plain_data, ColumnReader &reader) {
+	static interval_t PlainRead(BufferReader &plain_data, ColumnReader &reader) {
 		if (CHECKED) {
-			plain_data.available(PARQUET_INTERVAL_SIZE);
+			plain_data.CheckForwardRead(PARQUET_INTERVAL_SIZE);
 		}
-		auto res = ReadParquetInterval(const_data_ptr_cast(plain_data.ptr));
-		plain_data.unsafe_inc(PARQUET_INTERVAL_SIZE);
+		auto res = ReadParquetInterval(plain_data.RemainingBytes().data());
+		plain_data.UnsafeSkip(PARQUET_INTERVAL_SIZE);
 		return res;
 	}
 
 	template <bool CHECKED>
-	static void PlainSkip(ByteBuffer &plain_data, ColumnReader &reader) {
+	static void PlainSkip(BufferReader &plain_data, ColumnReader &reader) {
 		if (CHECKED) {
-			plain_data.inc(PARQUET_INTERVAL_SIZE);
+			plain_data.Skip(PARQUET_INTERVAL_SIZE);
 		} else {
-			plain_data.unsafe_inc(PARQUET_INTERVAL_SIZE);
+			plain_data.UnsafeSkip(PARQUET_INTERVAL_SIZE);
 		}
 	}
 
-	static bool PlainAvailable(const ByteBuffer &plain_data, const idx_t count) {
-		return plain_data.check_available(count * PARQUET_INTERVAL_SIZE);
+	static bool PlainAvailable(const BufferReader &plain_data, const idx_t count) {
+		return plain_data.CanRead(count * PARQUET_INTERVAL_SIZE);
 	}
 
 	static idx_t PlainConstantSize() {

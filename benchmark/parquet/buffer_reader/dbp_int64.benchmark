@@ -1,0 +1,12 @@
+# name: benchmark/parquet/buffer_reader/dbp_int64.benchmark
+# description: DELTA_BINARY_PACKED INT64 scan through reusable scratch storage
+# group: [buffer_reader]
+
+template benchmark/parquet/buffer_reader/numeric_scan.benchmark.in
+CASE=dbp_int64
+VALUE=(i * 7919) % 1000000
+VERSION=V2
+PHYSICAL_TYPE=INT64
+ENCODING=DELTA_BINARY_PACKED
+NULL_COUNT=0
+EXPECTED_SUM=99999900000000

@@ -332,15 +332,13 @@ LoadMetadata(ClientContext &context, Allocator &allocator, CachingFileHandle &fi
 			prefetch_size = MinValue(NextPowerOfTwo(prefetch_size), file_size);
 		}
 
-		ResizeableBuffer buf;
-		buf.resize(allocator, 8);
-		buf.zero();
+		uint8_t buf[8] = {};
 
 		transport.Prefetch(file_size - prefetch_size, prefetch_size);
 		transport.SetLocation(file_size - 8);
-		transport.read(buf.ptr, 8);
+		transport.read(buf, sizeof(buf));
 
-		ParseParquetFooter(buf.ptr, file_handle.GetPath(), file_size, encryption_config, footer_len, footer_encrypted);
+		ParseParquetFooter(buf, file_handle.GetPath(), file_size, encryption_config, footer_len, footer_encrypted);
 
 		auto metadata_pos = file_size - (footer_len + 8);
 		transport.SetLocation(metadata_pos);
@@ -2364,8 +2362,12 @@ void ParquetReader::InitializeScan(ClientContext &context, ParquetReaderScanStat
 		}
 	}
 
-	state.define_buf.resize(allocator, STANDARD_VECTOR_SIZE);
-	state.repeat_buf.resize(allocator, STANDARD_VECTOR_SIZE);
+	if (!state.define_buf.IsSet()) {
+		state.define_buf = allocator.Allocate(STANDARD_VECTOR_SIZE);
+	}
+	if (!state.repeat_buf.IsSet()) {
+		state.repeat_buf = allocator.Allocate(STANDARD_VECTOR_SIZE);
+	}
 }
 
 shared_ptr<ParquetReader> ParquetReader::CreateMetadataReader(ClientContext &context, ParquetOptions parquet_options,
@@ -2877,11 +2879,11 @@ AsyncResult ParquetReader::Process(ClientContext &context, ParquetReaderScanStat
 
 	auto &deletion_filter = this->deletion_filter;
 
-	state.define_buf.zero();
-	state.repeat_buf.zero();
+	memset(state.define_buf.get(), 0, STANDARD_VECTOR_SIZE);
+	memset(state.repeat_buf.get(), 0, STANDARD_VECTOR_SIZE);
 
-	auto define_ptr = (uint8_t *)state.define_buf.ptr;
-	auto repeat_ptr = (uint8_t *)state.repeat_buf.ptr;
+	auto define_ptr = state.define_buf.get();
+	auto repeat_ptr = state.repeat_buf.get();
 
 	if (filters || deletion_filter) {
 		auto res = ProcessFilters(state, result, scan_count, define_ptr, repeat_ptr, log_prefetch);

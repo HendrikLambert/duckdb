@@ -105,7 +105,7 @@ public:
 
 	static SegmentLayout ReadSegmentLayout(const BufferHandle &handle, ColumnSegment &segment, idx_t count,
 	                                       AlpRDVectorState<T> &vector_state) {
-		auto reader = CompressionSegmentReader::FromSegment(handle, segment, "ALPRD segment");
+		auto reader = CreateCompressionSegmentReader(handle, segment, "ALPRD segment");
 		auto metadata_end = reader.template Read<AlpRDConstants::METADATA_POINTER_TYPE>();
 		if (metadata_end < AlpRDConstants::HEADER_SIZE) {
 			ThrowAlpRDMetadataBeforeHeader();

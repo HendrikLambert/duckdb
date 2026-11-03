@@ -9,7 +9,7 @@
 #include "duckdb/common/shared_ptr_ipp.hpp"
 #include "parquet_column_schema.hpp"
 #include "parquet_types.h"
-#include "resizable_buffer.hpp"
+#include "duckdb/common/reusable_buffer.hpp"
 
 namespace duckdb {
 class Vector;
@@ -38,8 +38,8 @@ void ByteStreamSplitDecoder::InitializePage() {
 	auto &block = reader.block;
 	// Subtract 1 from length as the block is allocated with 1 extra byte,
 	// but the byte stream split encoder needs to know the correct data size.
-	bss_decoder = make_uniq<BssDecoder>(block->ptr, block->len - 1, GetValueWidth(reader.Schema()));
-	block->inc(block->len);
+	auto data = block.ReadBytes(block.Remaining());
+	bss_decoder = make_uniq<BssDecoder>(data.data(), data.size() - 1, GetValueWidth(reader.Schema()));
 }
 
 void ByteStreamSplitDecoder::Read(uint8_t *defines, idx_t read_count, Vector &result, idx_t result_offset) {
@@ -49,16 +49,18 @@ void ByteStreamSplitDecoder::Read(uint8_t *defines, idx_t read_count, Vector &re
 
 	if (reader.Schema().parquet_type == duckdb_parquet::Type::FIXED_LEN_BYTE_ARRAY) {
 		// string readers can reference the decoded values, so the buffer must be able to outlive this call
-		auto plain_data = make_shared_ptr<ResizeableBuffer>(allocator, value_width * valid_count);
-		bss_decoder->GetBatch(plain_data->ptr, NumericCast<uint32_t>(valid_count));
-		reader.Plain(plain_data, defines, read_count, result_offset, result);
+		auto plain_data = make_shared_ptr<ReusableBuffer>();
+		auto data = plain_data->Allocate(allocator, value_width * valid_count);
+		bss_decoder->GetBatch(data.data(), NumericCast<uint32_t>(valid_count));
+		BufferReader input(data, "Parquet decoded values");
+		reader.Plain(input, plain_data, defines, read_count, result_offset, result);
 		return;
 	}
 
-	decoded_data_buffer.reset();
-	decoded_data_buffer.resize(allocator, value_width * valid_count);
-	bss_decoder->GetBatch(decoded_data_buffer.ptr, NumericCast<uint32_t>(valid_count));
-	reader.Plain(decoded_data_buffer, defines, read_count, result_offset, result);
+	auto data = decoded_data_buffer.Allocate(allocator, value_width * valid_count);
+	bss_decoder->GetBatch(data.data(), NumericCast<uint32_t>(valid_count));
+	BufferReader input(data, "Parquet decoded values");
+	reader.Plain(input, defines, read_count, result_offset, result);
 }
 
 void ByteStreamSplitDecoder::Skip(uint8_t *defines, idx_t skip_count) {

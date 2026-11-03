@@ -1,0 +1,40 @@
+# name: benchmark/parquet/buffer_reader/decimal_projection.benchmark
+# description: Lineitem-style decimal projection over synthetic Snappy-compressed Parquet data
+# group: [buffer_reader]
+
+name Parquet Buffer Reader Decimal Projection
+group parquet
+subgroup buffer_reader
+
+require parquet
+
+cache_file buffer_reader_decimal_projection_99m.parquet
+
+load
+COPY (
+    SELECT (i % 10000)::DECIMAL(15, 2) AS l_extendedprice,
+           ((i % 11) * 0.01)::DECIMAL(4, 2) AS l_discount,
+           ((i % 9) * 0.01)::DECIMAL(4, 2) AS l_tax,
+           i AS unused_payload
+    FROM range(99000000) t(i)
+) TO '${BENCHMARK_DIR}/buffer_reader_decimal_projection_99m.parquet'
+(FORMAT PARQUET, COMPRESSION SNAPPY, PARQUET_VERSION V1,
+ ROW_GROUP_SIZE 131072, DATA_PAGE_SIZE_LIMIT 1048576,
+ WRITE_PAGE_INDEX false, WRITE_BLOOM_FILTER false);
+
+assert I
+SELECT count(*) > 0
+   AND bool_and(compression = 'SNAPPY')
+   AND count(DISTINCT path_in_schema) = 4
+   AND sum(num_values) = 4 * 99000000
+   AND sum(stats_null_count) = 0
+FROM parquet_metadata('${BENCHMARK_DIR}/buffer_reader_decimal_projection_99m.parquet');
+----
+true
+
+run
+SELECT sum(l_extendedprice * (1 - l_discount) * (1 + l_tax))
+FROM '${BENCHMARK_DIR}/buffer_reader_decimal_projection_99m.parquet';
+
+result I
+489011094000.000000

@@ -16,7 +16,7 @@
 #include "parquet_decimal_utils.hpp"
 #include "duckdb/common/typedefs.hpp"
 #include "parquet_column_schema.hpp"
-#include "resizable_buffer.hpp"
+#include "duckdb/common/buffer_reader.hpp"
 
 namespace duckdb {
 class ParquetReader;
@@ -24,28 +24,24 @@ class ParquetReader;
 template <class DUCKDB_PHYSICAL_TYPE, bool FIXED_LENGTH>
 struct DecimalParquetValueConversion {
 	template <bool CHECKED>
-	static DUCKDB_PHYSICAL_TYPE PlainRead(ByteBuffer &plain_data, ColumnReader &reader) {
+	static DUCKDB_PHYSICAL_TYPE PlainRead(BufferReader &plain_data, ColumnReader &reader) {
 		idx_t byte_len;
 		if (FIXED_LENGTH) {
 			byte_len = reader.Schema().type_length;
 		} else {
-			byte_len = plain_data.read<uint32_t>();
+			byte_len = plain_data.Read<uint32_t>();
 		}
-		plain_data.available(byte_len);
-		auto res = ParquetDecimalUtils::ReadDecimalValue<DUCKDB_PHYSICAL_TYPE>(const_data_ptr_cast(plain_data.ptr),
-		                                                                       byte_len, reader.Schema());
-
-		plain_data.inc(byte_len);
-		return res;
+		auto data = plain_data.ReadBytes(byte_len);
+		return ParquetDecimalUtils::ReadDecimalValue<DUCKDB_PHYSICAL_TYPE>(data.data(), byte_len, reader.Schema());
 	}
 
 	template <bool CHECKED>
-	static void PlainSkip(ByteBuffer &plain_data, ColumnReader &reader) {
-		uint32_t decimal_len = FIXED_LENGTH ? reader.Schema().type_length : plain_data.read<uint32_t>();
-		plain_data.inc(decimal_len);
+	static void PlainSkip(BufferReader &plain_data, ColumnReader &reader) {
+		uint32_t decimal_len = FIXED_LENGTH ? reader.Schema().type_length : plain_data.Read<uint32_t>();
+		plain_data.Skip(decimal_len);
 	}
 
-	static bool PlainAvailable(const ByteBuffer &plain_data, const idx_t count) {
+	static bool PlainAvailable(const BufferReader &plain_data, const idx_t count) {
 		return true;
 	}
 

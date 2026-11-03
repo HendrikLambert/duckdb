@@ -113,34 +113,35 @@ string_t StringColumnReader::VerifyString(const char *str_data, uint32_t str_len
 
 class ParquetStringVectorBuffer : public AuxiliaryDataHolder {
 public:
-	explicit ParquetStringVectorBuffer(shared_ptr<ResizeableBuffer> buffer_p) : buffer(std::move(buffer_p)) {
+	explicit ParquetStringVectorBuffer(shared_ptr<ReusableBuffer> buffer_p) : buffer(std::move(buffer_p)) {
 	}
 
 private:
-	shared_ptr<ResizeableBuffer> buffer;
+	shared_ptr<ReusableBuffer> buffer;
 };
 
-void StringColumnReader::ReferenceBlock(Vector &result, shared_ptr<ResizeableBuffer> &block) {
+void StringColumnReader::ReferenceBlock(Vector &result, const shared_ptr<ReusableBuffer> &block) {
 	StringVector::AddAuxiliaryData(result, make_uniq<ParquetStringVectorBuffer>(block));
 }
 
-void StringColumnReader::Plain(shared_ptr<ResizeableBuffer> &plain_data, uint8_t *defines, idx_t num_values,
-                               idx_t result_offset, Vector &result) {
-	ReferenceBlock(result, plain_data);
+void StringColumnReader::Plain(BufferReader &plain_data, const shared_ptr<ReusableBuffer> &owner, uint8_t *defines,
+                               idx_t num_values, idx_t result_offset, Vector &result) {
+	ReferenceBlock(result, owner);
 	current_plain_result = &result;
-	PlainTemplated<string_t, StringParquetValueConversion>(*plain_data, defines, num_values, result_offset, result);
+	PlainTemplated<string_t, StringParquetValueConversion>(plain_data, defines, num_values, result_offset, result);
 	current_plain_result = nullptr;
 }
 
-void StringColumnReader::PlainSelect(shared_ptr<ResizeableBuffer> &plain_data, uint8_t *defines, idx_t num_values,
-                                     Vector &result, const SelectionVector &sel, idx_t count) {
-	ReferenceBlock(result, plain_data);
+void StringColumnReader::PlainSelect(BufferReader &plain_data, const shared_ptr<ReusableBuffer> &owner,
+                                     uint8_t *defines, idx_t num_values, Vector &result, const SelectionVector &sel,
+                                     idx_t count) {
+	ReferenceBlock(result, owner);
 	current_plain_result = &result;
-	PlainSelectTemplated<string_t, StringParquetValueConversion>(*plain_data, defines, num_values, result, sel, count);
+	PlainSelectTemplated<string_t, StringParquetValueConversion>(plain_data, defines, num_values, result, sel, count);
 	current_plain_result = nullptr;
 }
 
-void StringColumnReader::PlainSkip(ByteBuffer &plain_data, uint8_t *defines, idx_t num_values) {
+void StringColumnReader::PlainSkip(BufferReader &plain_data, uint8_t *defines, idx_t num_values) {
 	PlainSkipTemplated<StringParquetValueConversion>(plain_data, defines, num_values);
 }
 

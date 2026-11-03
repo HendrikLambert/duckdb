@@ -31,6 +31,7 @@ add_library_unity(
   bind_helpers.cpp
   box_renderer.cpp
   box_renderer_context.cpp
+  buffer_reader.cpp
   client_box_renderer_context.cpp
   column_data_collection_render_interface.cpp
   cgroups.cpp

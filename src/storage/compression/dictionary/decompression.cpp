@@ -78,7 +78,7 @@ string_t CompressedStringScanState::FetchStringFromDict(uint32_t dict_offset, ui
 //===--------------------------------------------------------------------===//
 CompressedStringScanState::SegmentLayout CompressedStringScanState::ReadLayout(const BufferHandle &handle,
                                                                                const ColumnSegment &segment) {
-	auto reader = CompressionSegmentReader::FromSegment(handle, segment, "dictionary segment");
+	auto reader = CreateCompressionSegmentReader(handle, segment, "dictionary segment");
 	auto header = reader.Read<dictionary_compression_header_t>();
 	// Index zero represents NULL, so even an all-NULL segment needs one dictionary offset.
 	if (header.index_buffer_count == 0) {
