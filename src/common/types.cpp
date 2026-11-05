@@ -1395,6 +1395,7 @@ void LogicalType::Serialize(Serializer &serializer) const {
 
 LogicalType LogicalType::Deserialize(Deserializer &deserializer) {
 	auto id = deserializer.ReadProperty<LogicalTypeId>(100, "id");
+	deserializer.CheckAllowed(id);
 	auto type_info = deserializer.ReadPropertyWithDefault<shared_ptr<ExtraTypeInfo>>(101, "type_info");
 
 	LogicalType result(id, std::move(type_info));
