@@ -1,0 +1,482 @@
+module: http
+#
+# Access to the HTTP client DuckDB itself sends requests through, so an extension makes requests the same way the
+# engine does: with the configured settings and secrets, through the registered HTTP provider, and with DuckDB's
+# connection management, retries and request logging.
+#
+# DRAFT: the session, request and send sections are written so far. The response, streaming and the retry budget
+# follow.
+#
+# FIXME: DECIDE: a session can only be created from a context, so only from inside a callback. An extension that sends
+# requests on its own initiative (a background thread) keeps a session, but cannot create a new one to pick up
+# changed settings or secrets. This needs a handle an extension can hold on to, which is not specific to HTTP.
+#
+# FIXME: DECIDE: a file system that maps its own paths onto HTTP URLs (s3://bucket/key) needs the file access settings
+# to be checked against the path the user gave, not against the URL of the request. Letting the caller name that
+# path would let it choose what is checked. How the path reaches DuckDB is open. One option is a second way to
+# create a session, from the file system operation whose path DuckDB already checked, but checks that depend on how
+# a session was created may be error prone. This needs the file system provider API. Until then the URL is what is
+# checked.
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Enums
+#-----------------------------------------------------------------------------------------------------------------------
+enums:
+  HTTP_METHOD:
+    description: The method of a request, chosen when the request is created with `[[http_request_create]]`.
+    values:
+      HTTP_METHOD_INVALID:
+        value: 0
+        description: Not a method. The zero value, so that an uninitialized variable does not name a method; creating a request with it is an error.
+      HTTP_METHOD_GET:
+        value: 1
+        description: A `GET` request.
+      HTTP_METHOD_PUT:
+        value: 2
+        description: A `PUT` request. Takes a body.
+      HTTP_METHOD_HEAD:
+        value: 3
+        description: A `HEAD` request.
+      HTTP_METHOD_DELETE:
+        value: 4
+        description: A `DELETE` request.
+      HTTP_METHOD_POST:
+        value: 5
+        description: A `POST` request. Takes a body.
+      HTTP_METHOD_OPTIONS:
+        value: 6
+        description: An `OPTIONS` request.
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Handles
+#-----------------------------------------------------------------------------------------------------------------------
+handles:
+  http_session:
+    description: |
+      An owned opaque handle to an HTTP session, created with `[[http_session_create_from_context]]` and destroyed with
+      `[[http_session_destroy]]`.
+
+      A session is the configuration that requests are sent with: the HTTP settings and the secrets that apply to
+      the path it was created for. It is not a connection. Connections are managed by DuckDB, and which connection a
+      request uses, or whether two requests share one, is not something a caller can observe or rely on.
+
+      A session can be used from several threads at the same time.
+
+  http_request:
+    description: |
+      An owned opaque handle to an HTTP request, created with `[[http_request_create]]` and destroyed with
+      `[[http_request_destroy]]`.
+
+      A request is what is sent: a method, a URL, headers and, for `PUT` and `POST`, a body. It is sent with the
+      configuration of the session it was created from.
+
+      A request must be used from one thread at a time.
+
+      FIXME: DECIDE: a request must be destroyed before its session is. See `[[http_session_destroy]]`.
+
+  http_headers:
+    description: |
+      A borrowed opaque handle to the headers of a request or of a response, obtained with
+      `[[http_request_get_headers]]`. It is valid for as long as the request or response it belongs to, and is not
+      destroyed by the caller.
+
+      Header names are not case-sensitive.
+
+  http_response:
+    description: |
+      An owned opaque handle to the response to a request, produced by `[[http_request_send]]` and destroyed with
+      `[[http_response_destroy]]`.
+
+      A response does not depend on the request or the session it came from: it can be used after both are
+      destroyed.
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Functions
+#-----------------------------------------------------------------------------------------------------------------------
+functions:
+  #---------------------------------------------------------------------------------------------------------------------
+  # Session
+  #---------------------------------------------------------------------------------------------------------------------
+  http_session_create_from_context:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-11-17" ]
+    description: |
+      Creates an HTTP session for a path.
+
+      The path is the scope the session is configured for, not the destination of its requests. The HTTP settings
+      are read from the context, together with the secrets whose scope matches the path: proxy settings, extra
+      headers, a bearer token, certificate verification. Every request names its own URL, which need not be the
+      path. A session for `s3://bucket/key`, for example, sends its requests to the `https://` endpoint of the
+      bucket.
+
+      What the session resolved from the secrets, credentials included, is sent with every request made through it.
+      Only use a session for destinations that belong to the path it was created for.
+
+      The settings and secrets are read once, when the session is created. Changing them afterwards does not affect
+      the session: create a new session to pick up the change.
+
+      The context is only used while the session is created. The session can be used after the callback that
+      provided the context has returned, and from other threads.
+
+      Prefer one session for a unit of work, such as all requests for one file, over one session per request:
+      DuckDB can reuse more connections that way.
+
+      The caller owns the returned handle and must destroy it with `[[http_session_destroy]]`, before the instance
+      the context belongs to is destroyed.
+    parameters:
+      context:
+        type: context
+        description: The context to read the settings and secrets from.
+      scope_path:
+        type: char
+        indirection: 1
+        const: true
+        kind: IN
+        description: The path the session is configured for. Borrowed and copied.
+      scope_path_length:
+        type: idx
+        description: The length of `scope_path` in bytes. `scope_path` need not be null-terminated.
+      session:
+        type: http_session
+        indirection: 1
+        kind: OUT
+        description: On success, receives the new session. Owned by the caller; destroy via `[[http_session_destroy]]`.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  # FIXME: DECIDE: do we want requests to be able to outlive the session?
+  http_session_destroy:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-11-17" ]
+    description: |
+      Destroys the session, releasing its resources.
+
+      Null-safe: passing a null pointer or null handle is a no-op. The handle is set to null on return to prevent
+      double-destruction. All requests created from the session must be destroyed first.
+    parameters:
+      session:
+        type: http_session
+        description: The session to destroy.
+        indirection: 1
+    return_type: ERROR
+
+  #---------------------------------------------------------------------------------------------------------------------
+  # Request
+  #---------------------------------------------------------------------------------------------------------------------
+  http_request_create:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-11-17" ]
+    description: |
+      Creates a request for a URL.
+
+      The request starts out with the method and the URL only. Add headers through `[[http_request_get_headers]]` and,
+      for `PUT` and `POST`, a body with `[[http_request_set_body]]`.
+
+      The URL is the destination, and must be a complete `http://` or `https://` URL. A URL without a path is sent
+      to `/`. Whether the URL may be accessed at all is checked when the request is sent, not during create.
+
+      The caller owns the returned handle and must destroy it with `[[http_request_destroy]]`.
+    parameters:
+      session:
+        type: http_session
+        description: The session whose configuration the request is sent with.
+      method:
+        type: HTTP_METHOD
+        description: The method of the request.
+      url:
+        type: char
+        indirection: 1
+        const: true
+        kind: IN
+        description: The URL to send the request to. Borrowed and copied.
+      url_length:
+        type: idx
+        description: The length of `url` in bytes. `url` need not be null-terminated.
+      request:
+        type: http_request
+        indirection: 1
+        kind: OUT
+        description: On success, receives the new request. Owned by the caller; destroy via `[[http_request_destroy]]`.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_request_get_headers:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-11-17" ]
+    description: |
+      Borrows the headers of the request, to set them with `[[http_headers_set]]`.
+
+      Headers that the settings and secrets of the session add, such as extra HTTP headers, are sent as well. A
+      header set on the request takes precedence over one of those with the same name.
+
+      A request that has a body and no `Content-Type` header is sent with `application/octet-stream`.
+    role: getter
+    belongs_to: http_request
+    parameters:
+      request:
+        type: http_request
+        description: The request.
+      headers:
+        type: http_headers
+        indirection: 1
+        kind: OUT
+        description: Receives the borrowed headers. Valid until the request is destroyed.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_request_set_body:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-11-17" ]
+    description: |
+      Sets the body of a `PUT` or `POST` request.
+
+      The bytes are borrowed, not copied. They must stay valid and unchanged until the request is destroyed or
+      another body is set, since a request that is retried sends them again.
+
+      The body is binary: it is sent as given, and its length is `size`, whatever the bytes are. Setting a body
+      again replaces the previous one. A `PUT` or `POST` request without a body is sent with an empty one.
+
+      Setting a body on a request of another method is an error.
+    parameters:
+      request:
+        type: http_request
+        description: The request to set the body on.
+      data:
+        type: void
+        indirection: 1
+        const: true
+        kind: IN
+        description: The bytes of the body. Borrowed for as long as the request has this body. May be NULL only when `size` is 0.
+      size:
+        type: idx
+        description: The length of `data` in bytes.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_request_destroy:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-11-17" ]
+    description: |
+      Destroys the request, releasing its resources.
+
+      Null-safe: passing a null pointer or null handle is a no-op. The handle is set to null on return to prevent
+      double-destruction. The body, being borrowed, is not freed. Responses already received for the request are
+      unaffected.
+    parameters:
+      request:
+        type: http_request
+        description: The request to destroy.
+        indirection: 1
+    return_type: ERROR
+
+  #---------------------------------------------------------------------------------------------------------------------
+  # Headers
+  #---------------------------------------------------------------------------------------------------------------------
+  http_headers_set:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-11-17" ]
+    description: |
+      Sets a header.
+
+      Setting a name again replaces the previous value. The name and the value are borrowed and copied.
+
+      Pointers borrowed from the headers before, with `[[http_headers_get]]` or `[[http_headers_get_at]]`, are no
+      longer valid afterwards.
+    parameters:
+      headers:
+        type: http_headers
+        description: The headers to set the header in.
+      name:
+        type: char
+        indirection: 1
+        const: true
+        kind: IN
+        description: The name of the header. Borrowed and copied.
+      name_length:
+        type: idx
+        description: The length of `name` in bytes. `name` need not be null-terminated.
+      value:
+        type: char
+        indirection: 1
+        const: true
+        kind: IN
+        description: The value of the header. Borrowed and copied.
+      value_length:
+        type: idx
+        description: The length of `value` in bytes. `value` need not be null-terminated and may be NULL only when this is 0.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_headers_get:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-11-17" ]
+    description: |
+      Borrows the value of the header with the given name.
+
+      A header that is not present is not an error: `*value` is set to NULL and `*value_length` to 0. A header that
+      is present with an empty value gives a pointer that is not NULL and a length of 0.
+
+      The value stays valid until the headers are changed, or the request or response they belong to is destroyed.
+
+      FIXME: DECIDE: a response can carry the same name more than once. Only the first value is returned here.
+    role: getter
+    belongs_to: http_headers
+    parameters:
+      headers:
+        type: http_headers
+        description: The headers.
+      name:
+        type: char
+        indirection: 1
+        const: true
+        kind: IN
+        description: The name of the header to look up. Borrowed.
+      name_length:
+        type: idx
+        description: The length of `name` in bytes. `name` need not be null-terminated.
+      value:
+        type: char
+        indirection: 2
+        const: true
+        kind: OUT_BORROW
+        description: Receives a borrowed pointer to the value, or NULL when the header is not present.
+      value_length:
+        type: idx
+        indirection: 1
+        kind: OUT
+        description: Receives the length of `*value` in bytes. `*value` is not guaranteed to be null-terminated.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_headers_get_count:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-11-17" ]
+    description: |
+      Retrieves the number of headers, to read each of them with `[[http_headers_get_at]]`.
+    role: getter
+    belongs_to: http_headers
+    parameters:
+      headers:
+        type: http_headers
+        description: The headers.
+      count:
+        type: idx
+        indirection: 1
+        kind: OUT
+        description: Receives the number of headers.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_headers_get_at:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-11-17" ]
+    description: |
+      Borrows the name and the value of the header at index. An out-of-range index is rejected with
+      `ERROR_INPUT_OUT_OF_RANGE`.
+
+      The headers are in no particular order. The order does not change as long as the headers are not changed.
+
+      The name and the value stay valid until the headers are changed, or the request or response they belong to is
+      destroyed.
+    role: getter
+    belongs_to: http_headers
+    parameters:
+      headers:
+        type: http_headers
+        description: The headers.
+      index:
+        type: idx
+        description: Zero-based header index.
+      name:
+        type: char
+        indirection: 2
+        const: true
+        kind: OUT_BORROW
+        description: Receives a borrowed pointer to the name.
+      name_length:
+        type: idx
+        indirection: 1
+        kind: OUT
+        description: Receives the length of `*name` in bytes. `*name` is not guaranteed to be null-terminated.
+      value:
+        type: char
+        indirection: 2
+        const: true
+        kind: OUT_BORROW
+        description: Receives a borrowed pointer to the value.
+      value_length:
+        type: idx
+        indirection: 1
+        kind: OUT
+        description: Receives the length of `*value` in bytes. `*value` is not guaranteed to be null-terminated.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  #---------------------------------------------------------------------------------------------------------------------
+  # Send
+  #---------------------------------------------------------------------------------------------------------------------
+  http_request_send:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-11-17" ]
+    description: |
+      Sends the request and waits for the response.
+
+      The call blocks until the response has been received completely, or the request has failed. It can be made
+      from any thread, also outside a callback. It cannot be cancelled, and takes at most as long as the timeout and
+      retry settings of the session allow. When all connections DuckDB allows are in use, the call first waits for
+      one.
+
+      Receiving a response is a success, whatever its status: a `404` or a `500` is returned as a response, not as
+      an error. Inspect the status of the response to tell whether the server did what was asked.
+
+      The call fails when no complete response was received, for example because the connection could not be made
+      or was lost, the certificate was refused, or the server took too long. The error is `ERROR_IO_NETWORK`, and
+      no response is returned. The call also fails, with `ERROR_CONFIGURATION_PERMISSION`, when the configuration
+      does not allow the URL to be accessed. Nothing is sent in that case.
+
+      DuckDB may send the request more than once before the call returns: an attempt that failed, or that was
+      answered with a status that says to try again, is retried as the retry settings of the session say. The
+      response that is returned is that of the last attempt. A `POST` request is never retried, since sending it
+      twice may not be safe.
+
+      A request can be sent again after the call returned. Each call returns its own response.
+
+      The caller owns the returned handle and must destroy it with `[[http_response_destroy]]`.
+    parameters:
+      request:
+        type: http_request
+        description: The request to send.
+      response:
+        type: http_response
+        indirection: 1
+        kind: OUT
+        description: On success, receives the response. Owned by the caller; destroy via `[[http_response_destroy]]`.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
+    return_type: ERROR
