@@ -450,13 +450,17 @@ functions:
       retry settings of the session allow. When all connections DuckDB allows are in use, the call first waits for
       one.
 
-      Receiving a response is a success, whatever its status: a `404` or a `500` is returned as a response, not as
-      an error. Inspect the status of the response to tell whether the server did what was asked.
+      An HTTP error status is not an error of this call. Any response the server sent is returned, also a `404`
+      or a `500`, and the caller inspects its status. The call only fails if no complete response was received.
+      No response is returned then, and the error is one of:
 
-      The call fails when no complete response was received, for example because the connection could not be made
-      or was lost, the certificate was refused, or the server took too long. The error is `ERROR_IO_NETWORK`, and
-      no response is returned. The call also fails, with `ERROR_CONFIGURATION_PERMISSION`, when the configuration
-      does not allow the URL to be accessed. Nothing is sent in that case.
+      - `ERROR_IO_NETWORK_TIMEOUT`: connecting or transferring took too long.
+      - `ERROR_IO_NETWORK_CONNECT`: the host could not be resolved or connected to.
+      - `ERROR_IO_NETWORK_TLS`: the TLS handshake or the certificate verification failed.
+      - `ERROR_IO_NETWORK`: any other failure, such as a lost connection.
+
+      The call also fails, with `ERROR_CONFIGURATION_PERMISSION`, when the configuration does not allow the URL to
+      be accessed. Nothing is sent in that case.
 
       DuckDB may send the request more than once before the call returns: an attempt that failed, or that was
       answered with a status that says to try again, is retried as the retry settings of the session say. The
