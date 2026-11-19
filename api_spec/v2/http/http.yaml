@@ -135,7 +135,7 @@ functions:
         description: The path the session is configured for. Borrowed and copied.
       scope_path_length:
         type: idx
-        description: The length of `scope_path` in bytes. `scope_path` need not be null-terminated.
+        description: The length of `scope_path` in bytes.
       session:
         type: http_session
         indirection: 1
@@ -194,7 +194,7 @@ functions:
         description: The URL to send the request to. Borrowed and copied.
       url_length:
         type: idx
-        description: The length of `url` in bytes. `url` need not be null-terminated.
+        description: The length of `url` in bytes.
       request:
         type: http_request
         indirection: 1
@@ -306,7 +306,7 @@ functions:
         description: The name of the header. Borrowed and copied.
       name_length:
         type: idx
-        description: The length of `name` in bytes. `name` need not be null-terminated.
+        description: The length of `name` in bytes.
       value:
         type: char
         indirection: 1
@@ -315,7 +315,7 @@ functions:
         description: The value of the header. Borrowed and copied.
       value_length:
         type: idx
-        description: The length of `value` in bytes. `value` need not be null-terminated and may be NULL only when this is 0.
+        description: The length of `value` in bytes. `value` may be NULL only when this is 0.
       err:
         type: error_info
         indirection: 1
@@ -348,7 +348,7 @@ functions:
         description: The name of the header to look up. Borrowed.
       name_length:
         type: idx
-        description: The length of `name` in bytes. `name` need not be null-terminated.
+        description: The length of `name` in bytes.
       value:
         type: char
         indirection: 2
@@ -359,7 +359,7 @@ functions:
         type: idx
         indirection: 1
         kind: OUT
-        description: Receives the length of `*value` in bytes. `*value` is not guaranteed to be null-terminated.
+        description: Receives the length of `*value` in bytes.
       err:
         type: error_info
         indirection: 1
@@ -418,7 +418,7 @@ functions:
         type: idx
         indirection: 1
         kind: OUT
-        description: Receives the length of `*name` in bytes. `*name` is not guaranteed to be null-terminated.
+        description: Receives the length of `*name` in bytes.
       value:
         type: char
         indirection: 2
@@ -429,7 +429,7 @@ functions:
         type: idx
         indirection: 1
         kind: OUT
-        description: Receives the length of `*value` in bytes. `*value` is not guaranteed to be null-terminated.
+        description: Receives the length of `*value` in bytes.
       err:
         type: error_info
         indirection: 1
