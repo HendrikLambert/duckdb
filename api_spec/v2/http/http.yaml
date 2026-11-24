@@ -76,11 +76,10 @@ handles:
 
   http_headers:
     description: |
-      A borrowed opaque handle to the headers of a request or of a response, obtained with
-      `[[http_request_get_headers]]`. It is valid for as long as the request or response it belongs to, and is not
-      destroyed by the caller.
+      A borrowed opaque handle to the headers of a request or response. It is valid for as long as the request or
+      response it belongs to and is not destroyed by the caller.
 
-      Header names are not case-sensitive.
+      Header field names are case-insensitive. Each occurrence is a separate field line with its own value.
 
   http_response:
     description: |
@@ -210,10 +209,11 @@ functions:
     lifecycle:
       - [ "unstable", "v2.1.0", "2026-11-17" ]
     description: |
-      Borrows the headers of the request, to set them with `[[http_headers_set]]`.
+      Borrows the request headers. Use `[[http_headers_set]]` to replace a name's values or `[[http_headers_append]]`
+      to add another field line.
 
-      Headers that the settings and secrets of the session add, such as extra HTTP headers, are sent as well. A
-      header set on the request takes precedence over one of those with the same name.
+      If the request supplies a header, all its values are used instead of the session defaults for that name.
+      Defaults for other names still apply.
 
       A request that has a body and no `Content-Type` header is sent with `application/octet-stream`.
     role: getter
@@ -288,9 +288,8 @@ functions:
     lifecycle:
       - [ "unstable", "v2.1.0", "2026-11-17" ]
     description: |
-      Sets a header.
-
-      Setting a name again replaces the previous value. The name and the value are borrowed and copied.
+      Sets a single field line for the given name, replacing all previous values for that name. If the name is
+      absent, it is added. The name and value are copied.
 
       Pointers borrowed from the headers before, with `[[http_headers_get]]` or `[[http_headers_get_at]]`, are no
       longer valid afterwards.
@@ -322,18 +321,53 @@ functions:
         description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
     return_type: ERROR
 
+  http_headers_append:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-11-24" ]
+    description: |
+      Adds a field line with the given name and value. If the name is already present, the new value follows its
+      existing values without replacing or combining them. The name and value are copied.
+
+      Pointers previously borrowed with `[[http_headers_get]]` or `[[http_headers_get_at]]` are no longer valid
+      after the append.
+    parameters:
+      headers:
+        type: http_headers
+        description: The headers to append to.
+      name:
+        type: char
+        indirection: 1
+        const: true
+        kind: IN
+        description: The name of the header. Borrowed and copied.
+      name_length:
+        type: idx
+        description: The length of `name` in bytes.
+      value:
+        type: char
+        indirection: 1
+        const: true
+        kind: IN
+        description: The value of the header. Borrowed and copied.
+      value_length:
+        type: idx
+        description: The length of `value` in bytes. `value` may be NULL only when this is 0.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
+    return_type: ERROR
+
   http_headers_get:
     lifecycle:
       - [ "unstable", "v2.1.0", "2026-11-17" ]
     description: |
-      Borrows the value of the header with the given name.
+      Borrows the first value for the given name. Use `[[http_headers_get_at]]` to read subsequent field lines.
 
       A header that is not present is not an error: `*value` is set to NULL and `*value_length` to 0. A header that
       is present with an empty value gives a pointer that is not NULL and a length of 0.
 
       The value stays valid until the headers are changed, or the request or response they belong to is destroyed.
-
-      FIXME: DECIDE: a response can carry the same name more than once. Only the first value is returned here.
     role: getter
     belongs_to: http_headers
     parameters:
@@ -370,7 +404,7 @@ functions:
     lifecycle:
       - [ "unstable", "v2.1.0", "2026-11-17" ]
     description: |
-      Retrieves the number of headers, to read each of them with `[[http_headers_get_at]]`.
+      Counts field lines, not distinct names. Each line can be read with `[[http_headers_get_at]]`.
     role: getter
     belongs_to: http_headers
     parameters:
@@ -381,7 +415,7 @@ functions:
         type: idx
         indirection: 1
         kind: OUT
-        description: Receives the number of headers.
+        description: Receives the number of field lines.
       err:
         type: error_info
         indirection: 1
@@ -392,10 +426,11 @@ functions:
     lifecycle:
       - [ "unstable", "v2.1.0", "2026-11-17" ]
     description: |
-      Borrows the name and the value of the header at index. An out-of-range index is rejected with
+      Borrows the name and value of the field line at `index`. An out-of-range index is rejected with
       `ERROR_INPUT_OUT_OF_RANGE`.
 
-      The headers are in no particular order. The order does not change as long as the headers are not changed.
+      For a given field name, values are returned in the order they were added to the request or received in the
+      response. The order between different field names is unspecified.
 
       The name and the value stay valid until the headers are changed, or the request or response they belong to is
       destroyed.
@@ -407,7 +442,7 @@ functions:
         description: The headers.
       index:
         type: idx
-        description: Zero-based header index.
+        description: The index of the field line to read.
       name:
         type: char
         indirection: 2
