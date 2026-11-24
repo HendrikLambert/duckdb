@@ -4,8 +4,6 @@ module: http
 # engine does: with the configured settings and secrets, through the registered HTTP provider, and with DuckDB's
 # connection management, retries and request logging.
 #
-# DRAFT: the session, request and send sections are written so far. The response, streaming and the retry budget
-# follow.
 #
 # FIXME: DECIDE: a session can only be created from a context, so only from inside a callback. An extension that sends
 # requests on its own initiative (a background thread) keeps a session, but cannot create a new one to pick up
@@ -86,8 +84,8 @@ handles:
       An owned opaque handle to the response to a request, produced by `[[http_request_send]]` and destroyed with
       `[[http_response_destroy]]`.
 
-      A response does not depend on the request or the session it came from: it can be used after both are
-      destroyed.
+      A response owns its headers and body. It can be read after the request and session are destroyed.
+    cleanup_with: http_response_destroy
 
 #-----------------------------------------------------------------------------------------------------------------------
 # Functions
@@ -518,4 +516,96 @@ functions:
         type: error_info
         indirection: 1
         description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  #---------------------------------------------------------------------------------------------------------------------
+  # Response
+  #---------------------------------------------------------------------------------------------------------------------
+  http_response_get_status:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-11-24" ]
+    description: |
+      Reads the numeric HTTP status code. HTTP error statuses such as `404` and `500` are returned in `*status`,
+      not as errors from this call.
+    role: getter
+    belongs_to: http_response
+    parameters:
+      response:
+        type: http_response
+        description: The response.
+      status:
+        type: u32
+        indirection: 1
+        kind: OUT
+        description: Receives the HTTP status code.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_response_get_headers:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-11-24" ]
+    description: |
+      Borrows the response headers, including repeated field lines.
+    role: getter
+    belongs_to: http_response
+    parameters:
+      response:
+        type: http_response
+        description: The response.
+      headers:
+        type: http_headers
+        indirection: 1
+        kind: OUT
+        description: Receives the borrowed headers. Valid for as long as the response handle.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_response_get_body:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-11-24" ]
+    description: |
+      Borrows the response body as read-only bytes. The bytes remain valid until the response is destroyed.
+      An empty body has size zero and its data pointer may be NULL.
+    role: getter
+    belongs_to: http_response
+    parameters:
+      response:
+        type: http_response
+        description: The response.
+      data:
+        type: void
+        indirection: 2
+        const: true
+        kind: OUT_BORROW
+        description: Receives a borrowed pointer to the body.
+      size:
+        type: idx
+        indirection: 1
+        kind: OUT
+        description: Receives the size of the body in bytes.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_response_destroy:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-11-24" ]
+    description: |
+      Destroys an owned response and sets the handle to NULL. Its borrowed headers, header names and values, and
+      body bytes are no longer valid. Passing a null pointer or null handle is a no-op.
+    role: destructor
+    belongs_to: http_response
+    parameters:
+      response:
+        type: http_response
+        indirection: 1
+        description: The response to destroy.
     return_type: ERROR
