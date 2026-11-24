@@ -74,17 +74,18 @@ handles:
 
   http_headers:
     description: |
-      A borrowed opaque handle to the headers of a request or response. It is valid for as long as the request or
-      response it belongs to and is not destroyed by the caller.
+      A borrowed opaque handle to the headers of a request or response. It is valid for as long as the handle it
+      was borrowed from. The caller does not destroy it.
 
       Header field names are case-insensitive. Each occurrence is a separate field line with its own value.
 
   http_response:
     description: |
-      An owned opaque handle to the response to a request, produced by `[[http_request_send]]` and destroyed with
-      `[[http_response_destroy]]`.
+      An opaque handle to an HTTP response, which owns its headers and body.
 
-      A response owns its headers and body. It can be read after the request and session are destroyed.
+      A provider borrows a writable response while building it. The borrow ends when the provider callback returns.
+      `[[http_request_send]]` gives the caller an owned, read-only response. It can be read after the request and
+      session are destroyed, and the caller must destroy it with `[[http_response_destroy]]`.
     cleanup_with: http_response_destroy
 
 #-----------------------------------------------------------------------------------------------------------------------
@@ -207,8 +208,8 @@ functions:
     lifecycle:
       - [ "unstable", "v2.1.0", "2026-11-17" ]
     description: |
-      Borrows the request headers. Use `[[http_headers_set]]` to replace a name's values or `[[http_headers_append]]`
-      to add another field line.
+      Borrows the writable request headers. Use `[[http_headers_set]]` to replace a name's values or
+      `[[http_headers_append]]` to add another field line.
 
       If the request supplies a header, all its values are used instead of the session defaults for that name.
       Defaults for other names still apply.
@@ -289,8 +290,8 @@ functions:
       Sets a single field line for the given name, replacing all previous values for that name. If the name is
       absent, it is added. The name and value are copied.
 
-      Pointers borrowed from the headers before, with `[[http_headers_get]]` or `[[http_headers_get_at]]`, are no
-      longer valid afterwards.
+      Returns `ERROR_INPUT_INVALID` if the headers are read-only. On success, pointers previously borrowed with
+      `[[http_headers_get]]` or `[[http_headers_get_at]]` are no longer valid.
     parameters:
       headers:
         type: http_headers
@@ -326,8 +327,8 @@ functions:
       Adds a field line with the given name and value. If the name is already present, the new value follows its
       existing values without replacing or combining them. The name and value are copied.
 
-      Pointers previously borrowed with `[[http_headers_get]]` or `[[http_headers_get_at]]` are no longer valid
-      after the append.
+      Returns `ERROR_INPUT_INVALID` if the headers are read-only. On success, pointers previously borrowed with
+      `[[http_headers_get]]` or `[[http_headers_get_at]]` are no longer valid.
     parameters:
       headers:
         type: http_headers
@@ -365,7 +366,7 @@ functions:
       A header that is not present is not an error: `*value` is set to NULL and `*value_length` to 0. A header that
       is present with an empty value gives a pointer that is not NULL and a length of 0.
 
-      The value stays valid until the headers are changed, or the request or response they belong to is destroyed.
+      The value stays valid until the headers change or the borrowed headers handle is no longer valid.
     role: getter
     belongs_to: http_headers
     parameters:
@@ -430,8 +431,7 @@ functions:
       For a given field name, values are returned in the order they were added to the request or received in the
       response. The order between different field names is unspecified.
 
-      The name and the value stay valid until the headers are changed, or the request or response they belong to is
-      destroyed.
+      The name and value stay valid until the headers change or the borrowed headers handle is no longer valid.
     role: getter
     belongs_to: http_headers
     parameters:
@@ -511,7 +511,7 @@ functions:
         type: http_response
         indirection: 1
         kind: OUT
-        description: On success, receives the response. Owned by the caller; destroy via `[[http_response_destroy]]`.
+        description: On success, receives the read-only response. Owned by the caller; destroy via `[[http_response_destroy]]`.
       err:
         type: error_info
         indirection: 1
@@ -548,7 +548,8 @@ functions:
     lifecycle:
       - [ "unstable", "v2.1.0", "2026-11-24" ]
     description: |
-      Borrows the response headers, including repeated field lines.
+      Borrows the response headers, including repeated field lines. They are writable if the response handle is
+      writable, and read-only otherwise.
     role: getter
     belongs_to: http_response
     parameters:
@@ -570,8 +571,8 @@ functions:
     lifecycle:
       - [ "unstable", "v2.1.0", "2026-11-24" ]
     description: |
-      Borrows the response body as read-only bytes. The bytes remain valid until the response is destroyed.
-      An empty body has size zero and its data pointer may be NULL.
+      Borrows the response body as read-only bytes. The bytes remain valid until the body is replaced or the response
+      handle is no longer valid. An empty body has size zero and its data pointer may be NULL.
     role: getter
     belongs_to: http_response
     parameters:
@@ -601,6 +602,8 @@ functions:
     description: |
       Destroys an owned response and sets the handle to NULL. Its borrowed headers, header names and values, and
       body bytes are no longer valid. Passing a null pointer or null handle is a no-op.
+
+      Returns `ERROR_INPUT_INVALID` if the response is borrowed. The borrowed handle is left unchanged.
     role: destructor
     belongs_to: http_response
     parameters:
