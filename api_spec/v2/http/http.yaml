@@ -4,7 +4,6 @@ module: http
 # engine does: with the configured settings and secrets, through the registered HTTP provider, and with DuckDB's
 # connection management, retries and request logging.
 #
-#
 # FIXME: DECIDE: a session can only be created from a context, so only from inside a callback. An extension that sends
 # requests on its own initiative (a background thread) keeps a session, but cannot create a new one to pick up
 # changed settings or secrets. This needs a handle an extension can hold on to, which is not specific to HTTP.
@@ -68,7 +67,8 @@ handles:
       A request is what is sent: a method, a URL, headers and, for `PUT` and `POST`, a body. It is sent with the
       configuration of the session it was created from.
 
-      A request must be used from one thread at a time.
+      A request must be used from one thread at a time. Its response callbacks are optional and remain set across
+      sends until replaced or cleared. The caller owns their user data and must keep it valid while registered.
 
       FIXME: DECIDE: a request must be destroyed before its session is. See `[[http_session_destroy]]`.
 
@@ -87,6 +87,62 @@ handles:
       `[[http_request_send]]` gives the caller an owned, read-only response. It can be read after the request and
       session are destroyed, and the caller must destroy it with `[[http_response_destroy]]`.
     cleanup_with: http_response_destroy
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Callbacks
+#-----------------------------------------------------------------------------------------------------------------------
+callbacks:
+  http_on_response_start:
+    description: |
+      Called once when a response's status and headers are available, before any body bytes are delivered, even if
+      the body is empty. If another attempt produces a response, this callback runs again before that response's
+      body, so the caller can reset its output.
+
+      Return true to continue or false to stop at the headers. On a stop, `[[http_request_send]]` succeeds with
+      this response's status and headers, without delivering or buffering the body. Reporting an error through
+      `err` fails the send with that error and no response, regardless of the return value. After a stop or an
+      error, DuckDB makes no further callbacks or attempts for this send.
+    parameters:
+      response:
+        type: http_response
+        description: The read-only response. Borrowed only until the callback returns.
+      user_data:
+        type: void
+        indirection: 1
+        description: The pointer registered with `[[http_request_set_on_response_start]]`.
+      err:
+        type: error_info
+        indirection: 1
+        description: A live error slot. Set `*err`'s code and optional text to report a failure. Do not destroy it.
+    return_type: bool
+
+  http_on_content:
+    description: |
+      Receives successive, nonempty chunks of the response body in order, including for HTTP error statuses. An
+      empty body produces no calls. The bytes are borrowed only until the callback returns.
+
+      Return true to continue or false to stop successfully after this chunk. The stop and error rules are the
+      same as for `[[http_on_response_start]]`. If the send fails, DuckDB does not undo any output the caller has
+      already written.
+    parameters:
+      data:
+        type: void
+        indirection: 1
+        const: true
+        kind: IN
+        description: The bytes of this chunk.
+      size:
+        type: idx
+        description: The size of this chunk in bytes.
+      user_data:
+        type: void
+        indirection: 1
+        description: The pointer registered with `[[http_request_set_on_content]]`.
+      err:
+        type: error_info
+        indirection: 1
+        description: A live error slot. Set `*err`'s code and optional text to report a failure. Do not destroy it.
+    return_type: bool
 
 #-----------------------------------------------------------------------------------------------------------------------
 # Functions
@@ -258,6 +314,56 @@ functions:
       size:
         type: idx
         description: The length of `data` in bytes.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_request_set_on_response_start:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-11-24" ]
+    description: |
+      Sets the callback that receives the status and headers. Setting this callback does not change how the body is
+      delivered.
+    role: setter
+    belongs_to: http_request
+    parameters:
+      request:
+        type: http_request
+        description: The request.
+      callback:
+        type: http_on_response_start
+        description: The callback, or NULL to clear it.
+      user_data:
+        type: void
+        indirection: 1
+        description: Optional caller-owned pointer passed to the callback. Ignored when clearing it.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_request_set_on_content:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-11-24" ]
+    description: |
+      Sets the callback that receives body bytes instead of buffering them in the response. Clearing it restores
+      buffered delivery. This callback can be set without a response-start callback.
+    role: setter
+    belongs_to: http_request
+    parameters:
+      request:
+        type: http_request
+        description: The request.
+      callback:
+        type: http_on_content
+        description: The callback, or NULL to clear it.
+      user_data:
+        type: void
+        indirection: 1
+        description: Optional caller-owned pointer passed to the callback. Ignored when clearing it.
       err:
         type: error_info
         indirection: 1
@@ -476,33 +582,28 @@ functions:
     lifecycle:
       - [ "unstable", "v2.1.0", "2026-11-17" ]
     description: |
-      Sends the request and waits for the response.
+      Sends the request and blocks until the response is complete, a callback stops delivery, or the send fails.
+      The call can be made from any thread, including outside a DuckDB callback. There is no external cancellation.
+      When all connections DuckDB allows are in use, the call first waits for one.
 
-      The call blocks until the response has been received completely, or the request has failed. It can be made
-      from any thread, also outside a callback. It cannot be cancelled, and takes at most as long as the timeout and
-      retry settings of the session allow. When all connections DuckDB allows are in use, the call first waits for
-      one.
+      The session timeout applies. DuckDB may retry eligible network failures and HTTP statuses according to the
+      session's retry settings, but never retries a `POST`.
 
-      An HTTP error status is not an error of this call. Any response the server sent is returned, also a `404`
-      or a `500`, and the caller inspects its status. The call only fails if no complete response was received.
-      No response is returned then, and the error is one of:
+      Callbacks for this send run one at a time, before the call returns. They receive neither informational responses
+      nor redirects that DuckDB follows. They must not modify, resend or destroy the active request, or unwind across
+      the C boundary.
+
+      On success, the caller receives the response from the last attempt, even for HTTP error statuses such as
+      `404` or `500`. On failure, no response is returned. Errors include:
 
       - `ERROR_IO_NETWORK_TIMEOUT`: connecting or transferring took too long.
       - `ERROR_IO_NETWORK_CONNECT`: the host could not be resolved or connected to.
       - `ERROR_IO_NETWORK_TLS`: the TLS handshake or the certificate verification failed.
-      - `ERROR_IO_NETWORK`: any other failure, such as a lost connection.
+      - `ERROR_IO_NETWORK`: another network failure, such as a lost connection.
+      - `ERROR_CONFIGURATION_PERMISSION`: the configuration does not allow access to the URL.
 
-      The call also fails, with `ERROR_CONFIGURATION_PERMISSION`, when the configuration does not allow the URL to
-      be accessed. Nothing is sent in that case.
-
-      DuckDB may send the request more than once before the call returns: an attempt that failed, or that was
-      answered with a status that says to try again, is retried as the retry settings of the session say. The
-      response that is returned is that of the last attempt. A `POST` request is never retried, since sending it
-      twice may not be safe.
-
-      A request can be sent again after the call returned. Each call returns its own response.
-
-      The caller owns the returned handle and must destroy it with `[[http_response_destroy]]`.
+      The request can be sent again after this call returns. Each successful send returns a separate response
+      that the caller must destroy with `[[http_response_destroy]]`.
     parameters:
       request:
         type: http_request
@@ -572,7 +673,11 @@ functions:
       - [ "unstable", "v2.1.0", "2026-11-24" ]
     description: |
       Borrows the response body as read-only bytes. The bytes remain valid until the body is replaced or the response
-      handle is no longer valid. An empty body has size zero and its data pointer may be NULL.
+      handle is no longer valid. An empty buffered body has size zero and its data pointer may be NULL.
+
+      Returns `ERROR_INPUT_INVALID` when no buffered body is available: on the response borrowed by
+      `[[http_on_response_start]]`, or on a returned response if a content callback was set or delivery stopped
+      at the headers.
     role: getter
     belongs_to: http_response
     parameters:
