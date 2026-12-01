@@ -80,6 +80,7 @@ add_library_unity(
   time_point.cpp
   tree_renderer.cpp
   types.cpp
+  uri.cpp
   bignum.cpp
   clustered_aggregate.cpp
   virtual_file_system.cpp
