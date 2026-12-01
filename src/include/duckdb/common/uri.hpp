@@ -67,6 +67,10 @@ public:
 	string GetAuthority() const {
 		return GetComponent(authority);
 	}
+	//! Scheme and authority, with delimiters intact.
+	string GetSchemeAndAuthority() const {
+		return uri_str.substr(0, path.offset);
+	}
 	string GetUserInfo() const {
 		return GetComponent(user_info);
 	}
