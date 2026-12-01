@@ -157,6 +157,10 @@ public:
 	string GetHeaderValue(const string &key) const;
 	header_values_t GetHeaderValues(const string &key) const;
 
+	//! Return a copy with values redacted unless their names are allowlisted.
+	//! Preserves every field line and its name.
+	DUCKDB_API HTTPHeaders Redacted() const;
+
 	//! Iteration visits every field line, in insertion order for each name.
 	header_map_t::iterator begin() { // NOLINT: match stl API
 		return headers.begin();

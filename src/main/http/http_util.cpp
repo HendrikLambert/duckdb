@@ -91,6 +91,117 @@ HTTPHeaders::header_values_t HTTPHeaders::GetHeaderValues(const string &key) con
 	return values;
 }
 
+static const case_insensitive_set_t &HTTPHeaderAllowList() {
+	//! For extra info, the advise from OpenTelemetry:
+	//! https://opentelemetry.io/docs/specs/semconv/registry/attributes/http/#http-request-header
+	static const case_insensitive_set_t allow_list = {
+	    // HTTP semantics (https://www.rfc-editor.org/rfc/rfc9110.html).
+	    "accept",              // Accepted media types and parameters.
+	    "accept-charset",      // Accepted character sets.
+	    "accept-encoding",     // Accepted content codings.
+	    "accept-language",     // Preferred response languages.
+	    "accept-ranges",       // Supported range units.
+	    "allow",               // Supported HTTP methods.
+	    "connection",          // Connection handling options.
+	    "content-encoding",    // Applied content codings.
+	    "content-language",    // Languages of the intended audience.
+	    "content-length",      // Content size in bytes.
+	    "content-range",       // Transferred range and total size.
+	    "content-type",        // Content media type and parameters.
+	    "date",                // Message timestamp.
+	    "expect",              // Expected server behavior before sending content.
+	    "if-modified-since",   // Modification timestamp used for conditional requests.
+	    "if-unmodified-since", // Modification timestamp used for conditional requests.
+	    "last-modified",       // Resource modification timestamp.
+	    "max-forwards",        // Remaining forwarding limit.
+	    "range",               // Requested ranges.
+	    "retry-after",         // Retry delay or timestamp.
+	    "server",              // Server product and version information.
+	    "te",                  // Accepted transfer codings and trailer support.
+	    "trailer",             // Names of fields sent in trailers.
+	    "upgrade",             // Proposed or selected protocols.
+	    "user-agent",          // Client product and version information.
+	    "vary",                // Request field names used for response selection.
+	    // "via", // Intermediary protocols, hosts and software comments.
+	    // "authentication-info", // Can contain authentication tokens and parameters.
+	    // "authorization", // Contains credentials and signatures.
+	    // "content-location", // URI can contain sensitive paths or query parameters.
+	    // "etag", // Contains an opaque resource validator.
+	    // "from", // Contains the user's email address.
+	    // "host", // Identifies the endpoint, including bucket or tenant names.
+	    // "if-match", // Contains opaque resource validators.
+	    // "if-none-match", // Contains opaque resource validators.
+	    // "if-range", // Can contain an opaque resource validator instead of a date.
+	    // "location", // Redirect URI can contain credentials or signed query parameters.
+	    // "proxy-authenticate", // Authentication challenges can contain tokens and realm information.
+	    // "proxy-authentication-info", // Can contain authentication tokens and parameters.
+	    // "proxy-authorization", // Contains proxy credentials.
+	    // "referer", // URI can contain sensitive paths or query parameters.
+	    // "www-authenticate", // Authentication challenges can contain tokens and realm information.
+
+	    // HTTP caching (https://www.rfc-editor.org/rfc/rfc9111.html).
+	    "age",           // Time spent in caches.
+	    "cache-control", // Caching directives.
+	    "expires",       // Cache expiration timestamp.
+
+	    // Other HTTP headers.
+	    "transfer-encoding", // Applied transfer codings.
+	    // "cookie", // Can contain session credentials and user data.
+	    // "set-cookie", // Can contain session credentials and user data.
+
+	    // S3 common headers (https://docs.aws.amazon.com/AmazonS3/latest/developerguide/RESTCommonRequestHeaders.html).
+	    "x-amz-date", // Request signing timestamp.
+	    // "content-md5", // Fingerprints the request content.
+	    // "x-amz-content-sha256", // Can fingerprint the payload, not just contain a fixed signing marker.
+	    // "x-amz-security-token", // Contains session credentials.
+
+	    // S3 PutObject (https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html).
+	    "x-amz-request-payer",          // Requester-pays billing mode.
+	    "x-amz-server-side-encryption", // Server-side encryption algorithm.
+	    // "x-amz-expected-bucket-owner", // Identifies an AWS account.
+	    // "x-amz-server-side-encryption-aws-kms-key-id", // Identifies an encryption key and possibly its account.
+	    // "x-amz-server-side-encryption-context", // Contains caller-provided encryption context.
+	    // "x-amz-server-side-encryption-customer-key", // Contains the customer encryption key.
+	    // "x-amz-server-side-encryption-customer-key-md5", // Fingerprints the customer encryption key.
+	    // "x-amz-tagging", // Contains caller-provided object tags.
+	    // "x-amz-website-redirect-location", // URI can contain sensitive paths or query parameters.
+
+	    // S3 (https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html).
+	    "x-amz-bucket-region", // Bucket region.
+	    // "x-amz-abort-rule-id", // Identifies a lifecycle rule.
+	    // "x-amz-copy-source-version-id", // Identifies a source object version.
+	    // "x-amz-expiration", // Includes a lifecycle rule ID as well as a date.
+	    // "x-amz-id-2", // Request correlation ID, enabling it exposes request identity.
+	    // "x-amz-request-id", // Request correlation ID, enabling it exposes request identity.
+	    // "x-amz-version-id", // Identifies an object version.
+
+	    // S3 CopyObject (https://docs.aws.amazon.com/AmazonS3/latest/API/API_CopyObject.html).
+	    // "x-amz-copy-source", // Contains a bucket, object path and possibly a version ID.
+	    // "x-amz-copy-source-if-match", // Contains opaque resource validators.
+	    // "x-amz-copy-source-if-none-match", // Contains opaque resource validators.
+	    // "x-amz-copy-source-server-side-encryption-customer-key", // Contains the source encryption key.
+	    // "x-amz-copy-source-server-side-encryption-customer-key-md5", // Fingerprints the source encryption key.
+	    // "x-amz-source-expected-bucket-owner", // Identifies an AWS account.
+
+	    // S3 session authorization (https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateSession.html).
+	    // "x-amz-s3session-token", // Contains S3 Express session credentials.
+
+	    // AWS JSON protocol (https://smithy.io/2.0/aws/protocols/aws-json-1_1-protocol.html), e.g. AWS Glue.
+	    "x-amz-target", // Service and operation name, e.g. AWSGlue.GetTable.
+	};
+	return allow_list;
+}
+
+HTTPHeaders HTTPHeaders::Redacted() const {
+	const auto &allow_list = HTTPHeaderAllowList();
+	HTTPHeaders result;
+	for (const auto &header : headers) {
+		const bool allow_value = allow_list.find(header.first) != allow_list.end();
+		result.Append(header.first, allow_value ? header.second : "redacted");
+	}
+	return result;
+}
+
 HTTPResponse::HTTPResponse(HTTPStatusCode code) : status(code) {
 }
 
