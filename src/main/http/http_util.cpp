@@ -333,9 +333,43 @@ unique_ptr<HTTPResponse> HTTPUtil::Request(BaseRequest &request, unique_ptr<HTTP
 	return response;
 }
 
+static URI ParseHTTPURI(const string &url) {
+	auto uri = URI::Parse(url);
+	if (!uri.HasScheme()) {
+		// A network-path reference already has the authority's leading '//'.
+		uri = URI::Parse((uri.HasAuthority() ? "http:" : "http://") + url);
+	} else if (!uri.HasAuthority()) {
+		// A bare host:port or user:password prefix can look like a URI scheme.
+		auto http_uri = URI::Parse("http://" + url);
+		uint16_t port;
+		if (!http_uri.HasUserInfo() && !TryCast::Operation<string_t, uint16_t>(http_uri.GetPort(), port, true)) {
+			throw InvalidInputException("URL needs to contain '://' after the scheme");
+		}
+		uri = std::move(http_uri);
+	}
+	if (uri.GetHost().empty()) {
+		throw InvalidInputException("HTTP URL needs to contain a host");
+	}
+	return uri;
+}
+
+static string GetHTTPPath(const URI &uri) {
+	D_ASSERT(uri.HasAuthority());
+	auto path = uri.GetPathAndSuffix();
+	// A query or fragment alone does not provide a request path.
+	if (path.empty() || path[0] != '/') {
+		throw InvalidInputException("URL needs to contain a '/' after the host");
+	}
+	return path;
+}
+
 BaseRequest::BaseRequest(RequestType type, const string &url, const HTTPHeaders &headers, HTTPParams &params)
-    : type(type), url(url), headers(MergeHeaders(headers, params)), params(params) {
-	HTTPUtil::DecomposeURL(url, path, proto_host_port);
+    : BaseRequest(type, ParseHTTPURI(url), headers, params) {
+}
+
+BaseRequest::BaseRequest(RequestType type, URI uri_p, const HTTPHeaders &headers, HTTPParams &params)
+    : type(type), url(uri_p.ToString()), path(GetHTTPPath(uri_p)), proto_host_port(uri_p.GetSchemeAndAuthority()),
+      headers(MergeHeaders(headers, params)), params(params), uri(std::move(uri_p)) {
 }
 
 // Out-of-line destructors: force the symbols to be emitted and exported from the main WASM module so
@@ -453,84 +487,11 @@ void HTTPUtil::ParseHTTPProxyHost(string &proxy_value, string &hostname_out, idx
 	}
 }
 
-namespace {
-
-enum class URISchemeType { HTTP, HTTPS, NONE, OTHER };
-
-struct URISchemeDetectionResult {
-	string lower_scheme;
-	URISchemeType scheme_type = URISchemeType::NONE;
-};
-
-bool IsValidSchemeChar(char c) {
-	return std::isalnum(static_cast<unsigned char>(c)) || c == '+' || c == '.' || c == '-';
-}
-
-//! See https://datatracker.ietf.org/doc/html/rfc3986#section-3.1
-URISchemeDetectionResult DetectURIScheme(const string &uri) {
-	URISchemeDetectionResult result;
-	auto colon_pos = uri.find(':');
-
-	// No colon or it's before any non-scheme content
-	if (colon_pos == string::npos || colon_pos == 0) {
-		result.lower_scheme = "";
-		result.scheme_type = URISchemeType::NONE;
-		return result;
-	}
-
-	if (!std::isalpha(static_cast<unsigned char>(uri[0]))) {
-		//! Scheme names consist of a sequence of characters beginning with a letter
-		result.lower_scheme = "";
-		result.scheme_type = URISchemeType::NONE;
-		return result;
-	}
-
-	// Validate scheme characters
-	for (size_t i = 1; i < colon_pos; ++i) {
-		if (!IsValidSchemeChar(uri[i])) {
-			//! Scheme can't contain this character, assume the URI has no scheme
-			result.lower_scheme = "";
-			result.scheme_type = URISchemeType::NONE;
-			return result;
-		}
-	}
-
-	string scheme = uri.substr(0, colon_pos);
-	result.lower_scheme = StringUtil::Lower(scheme);
-
-	if (result.lower_scheme == "http") {
-		result.scheme_type = URISchemeType::HTTP;
-		return result;
-	}
-	if (result.lower_scheme == "https") {
-		result.scheme_type = URISchemeType::HTTPS;
-		return result;
-	}
-	result.scheme_type = URISchemeType::OTHER;
-	return result;
-}
-
-} // namespace
-
 void HTTPUtil::DecomposeURL(const string &input, string &path_out, string &proto_host_port_out) {
-	auto detection_result = DetectURIScheme(input);
-	auto url = input;
-	if (detection_result.scheme_type == URISchemeType::NONE) {
-		//! Assume it's HTTP
-		url = "http://" + url;
-	}
-
-	auto slash_pos = url.find('/', 8);
-	if (slash_pos == string::npos) {
-		throw IOException("URL needs to contain a '/' after the host");
-	}
-	proto_host_port_out = url.substr(0, slash_pos);
-
-	path_out = url.substr(slash_pos);
-
-	if (path_out.empty()) {
-		throw IOException("URL needs to contain a path");
-	}
+	auto uri = ParseHTTPURI(input);
+	auto path = GetHTTPPath(uri);
+	proto_host_port_out = uri.GetSchemeAndAuthority();
+	path_out = std::move(path);
 }
 
 // A request error can be a serialized exception that callers parse back with ErrorData, so it has to stay valid JSON.

@@ -16,6 +16,7 @@
 #include "duckdb/common/time_point.hpp"
 #include "duckdb/common/mutex.hpp"
 #include "duckdb/common/unordered_map.hpp"
+#include "duckdb/common/uri.hpp"
 #include "duckdb/main/http/http_retry_budget.hpp"
 #include <functional>
 
@@ -219,9 +220,12 @@ struct BaseRequest {
 	DUCKDB_API ~BaseRequest();
 
 	RequestType type;
-	string url;
-	string path;
-	string proto_host_port;
+
+	//! Derived from uri at construction.
+	const string url;
+	const string path;
+	const string proto_host_port;
+
 	HTTPHeaders headers;
 	HTTPParams &params;
 	//! Whether or not to return failed requests (instead of throwing)
@@ -244,10 +248,16 @@ struct BaseRequest {
 	double time_to_fst_byte_sec = 0;
 	idx_t bytes_received = 0;
 
+	//! The request URL after applying HTTP defaults.
+	const URI &GetURI() const {
+		return uri;
+	}
+
 	template <class TARGET>
 	TARGET &Cast() {
 		return reinterpret_cast<TARGET &>(*this);
 	}
+
 	template <class TARGET>
 	const TARGET &Cast() const {
 		return reinterpret_cast<const TARGET &>(*this);
@@ -260,6 +270,13 @@ struct BaseRequest {
 		}
 		return result;
 	}
+
+private:
+	BaseRequest(RequestType type, URI uri, const HTTPHeaders &headers, HTTPParams &params);
+
+private:
+	//! Parsed URL used for decomposition and logging.
+	URI uri;
 };
 
 struct GetRequestInfo : public BaseRequest {

@@ -73,7 +73,7 @@ FROM duckdb_logs_parsed('HTTP');
 ----
 true
 
-# Redact the query and any following fragment together.
+# Redact the query and fragment separately.
 statement ok
 CALL truncate_duckdb_logs();
 
@@ -83,7 +83,7 @@ INSTALL 'http://github.com/duckdb/duckdb?token=dummy-token#dummy-fragment';
 
 query I
 SELECT count(*) > 0 AND bool_and(request.url = CASE WHEN {redact}
-    THEN 'http://github.com/duckdb/duckdb?redacted'
+    THEN 'http://github.com/duckdb/duckdb?redacted#redacted'
     ELSE 'http://github.com/duckdb/duckdb?token=dummy-token#dummy-fragment'
 END)
 FROM duckdb_logs_parsed('HTTP');
