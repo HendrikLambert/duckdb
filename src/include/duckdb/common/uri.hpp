@@ -31,7 +31,6 @@ constexpr URIRedactionFlags operator|(URIRedactionFlags a, URIRedactionFlags b) 
 }
 
 //! A URI or relative reference. Preserves the original text.
-//! Does not decode or validate component values.
 class URI {
 public:
 	static URI Parse(const string &uri_str);
@@ -82,6 +81,8 @@ public:
 	string GetPort() const {
 		return GetComponent(port);
 	}
+	//! Parse a decimal port in [0, 65535], allowing leading zeros. Leaves output unchanged on failure.
+	bool TryGetPortNumber(idx_t &port_out) const;
 	string GetPath() const {
 		return GetComponent(path);
 	}

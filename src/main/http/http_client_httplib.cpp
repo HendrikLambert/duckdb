@@ -38,7 +38,13 @@ public:
 		client->set_payload_max_length(idx_t(2) * 1024 * 1024 * 1024);
 
 		if (!http_params.http_proxy.empty()) {
-			client->set_proxy(http_params.http_proxy, static_cast<int>(http_params.http_proxy_port));
+			auto proxy_host = http_params.http_proxy;
+			// httplib resolves a socket host rather than URI host text.
+			// Keep empty brackets intact so an invalid proxy cannot disable proxying.
+			if (proxy_host.size() > 2 && proxy_host.front() == '[' && proxy_host.back() == ']') {
+				proxy_host = proxy_host.substr(1, proxy_host.size() - 2);
+			}
+			client->set_proxy(proxy_host, static_cast<int>(http_params.http_proxy_port));
 
 			if (!http_params.http_proxy_username.empty()) {
 				client->set_proxy_basic_auth(http_params.http_proxy_username, http_params.http_proxy_password);

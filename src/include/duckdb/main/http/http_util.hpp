@@ -61,6 +61,7 @@ struct HTTPParams {
 	//! When set, the file access settings are checked against it instead of the url
 	string access_path;
 
+	//! URI host text, including IPv6 brackets.
 	string http_proxy;
 	idx_t http_proxy_port = 0;
 	string http_proxy_username;

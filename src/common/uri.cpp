@@ -1,5 +1,6 @@
 #include "duckdb/common/uri.hpp"
 #include "duckdb/common/assert.hpp"
+#include "duckdb/common/operator/cast_operators.hpp"
 #include "duckdb/common/string_util.hpp"
 
 #include <utility>
@@ -99,6 +100,24 @@ string URI::GetComponent(const Component &component) const {
 	D_ASSERT(component.offset <= uri_str.size());
 	D_ASSERT(component.length <= uri_str.size() - component.offset);
 	return uri_str.substr(component.offset, component.length);
+}
+
+bool URI::TryGetPortNumber(idx_t &port_out) const {
+	auto port_str = GetPort();
+	if (port_str.empty()) {
+		return false;
+	}
+	bool valid = true;
+	for (auto c : port_str) {
+		valid &= StringUtil::CharacterIsDigit(c);
+	}
+	uint16_t parsed_port;
+	// Use non-strict conversion to allow leading zeros (RFC 3986 section 3.2.3, port = *DIGIT).
+	if (!valid || !TryCast::Operation<string_t, uint16_t>(port_str, parsed_port, false)) {
+		return false;
+	}
+	port_out = parsed_port;
+	return true;
 }
 
 URI URI::Redacted(URIRedactionFlags flags) const {
