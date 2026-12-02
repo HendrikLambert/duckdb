@@ -72,24 +72,22 @@ void URI::ParseAuthority() {
 		offset = at + 1;
 	}
 
-	auto port_separator = string::npos;
+	auto host_end = end;
 	if (offset < end && uri_str[offset] == '[') {
 		// Colons inside an IP literal are not port separators.
 		auto bracket = uri_str.find(']', offset + 1);
 		if (bracket < end && bracket + 1 < end && uri_str[bracket + 1] == ':') {
-			port_separator = bracket + 1;
+			host_end = bracket + 1;
 		}
 	} else {
 		auto colon = uri_str.find(':', offset);
 		if (colon < end && uri_str.find(':', colon + 1) >= end) {
-			port_separator = colon;
+			host_end = colon;
 		}
 	}
-	if (port_separator != string::npos) {
-		host = Component(offset, port_separator - offset);
-		port = Component(port_separator + 1, end - port_separator - 1);
-	} else {
-		host = Component(offset, end - offset);
+	host = Component(offset, host_end - offset);
+	if (host_end < end) {
+		port = Component(host_end + 1, end - host_end - 1);
 	}
 }
 
