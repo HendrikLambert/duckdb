@@ -59,6 +59,16 @@ handles:
 
       A session can be used from several threads at the same time.
 
+  http_budget:
+    description: |
+      An owned opaque handle to the retry budget for one logical HTTP operation, created with
+      `[[http_budget_create]]` and destroyed with `[[http_budget_destroy]]`.
+
+      Requests can share a budget through `[[http_request_set_budget]]`, including requests from different sessions.
+      Sends sharing a budget must not overlap, including sends started from callbacks.
+      Independent operations use separate budgets and still share DuckDB's per-host retry quota.
+    cleanup_with: http_budget_destroy
+
   http_request:
     description: |
       An owned opaque handle to an HTTP request, created with `[[http_request_create]]` and destroyed with
@@ -218,6 +228,52 @@ functions:
     return_type: ERROR
 
   #---------------------------------------------------------------------------------------------------------------------
+  # Budget
+  #---------------------------------------------------------------------------------------------------------------------
+  # FIXME: Define how the retry hook reports retries, corrections and the final outcome to a shared budget.
+  http_budget_create:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-12-03" ]
+    description: |
+      Creates a budget for one logical HTTP operation using the configured retry limits.
+
+      The limits are copied once and do not change when the budget is used with another session. The session is only
+      used during creation, so the budget can outlive it.
+
+      The caller owns the returned handle and must destroy it with `[[http_budget_destroy]]`.
+    parameters:
+      session:
+        type: http_session
+        description: The session providing the HTTP configuration.
+      budget:
+        type: http_budget
+        indirection: 1
+        kind: OUT
+        description: Receives the new budget on success, or NULL on failure. Owned by the caller.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_budget_destroy:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-12-03" ]
+    description: |
+      Destroys the budget, releasing its resources. All requests must have cleared or replaced their attachment to
+      this budget, or been destroyed, before this call.
+
+      Null-safe: passing a null pointer or null handle is a no-op. The handle is set to null on return.
+    role: destructor
+    belongs_to: http_budget
+    parameters:
+      budget:
+        type: http_budget
+        indirection: 1
+        description: The budget to destroy.
+    return_type: ERROR
+
+  #---------------------------------------------------------------------------------------------------------------------
   # Request
   #---------------------------------------------------------------------------------------------------------------------
   http_request_create:
@@ -254,6 +310,32 @@ functions:
         indirection: 1
         kind: OUT
         description: On success, receives the new request. Owned by the caller; destroy via `[[http_request_destroy]]`.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_request_set_budget:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-12-03" ]
+    description: |
+      Attaches a budget to the request. Passing NULL clears the attachment. Only call this while the request is not
+      being sent.
+
+      New requests have no attached budget. Without one, each send uses a fresh budget with the configured retry limits.
+      An attachment remains set across sends, and neither attaching nor sending resets the shared budget.
+
+      The request borrows the budget until the attachment is cleared or replaced, or the request is destroyed.
+    role: setter
+    belongs_to: http_request
+    parameters:
+      request:
+        type: http_request
+        description: The request.
+      budget:
+        type: http_budget
+        description: The budget to borrow, or NULL to use a fresh budget for each send.
       err:
         type: error_info
         indirection: 1
@@ -586,8 +668,9 @@ functions:
       The call can be made from any thread, including outside a DuckDB callback. There is no external cancellation.
       When all connections DuckDB allows are in use, the call first waits for one.
 
-      The session timeout applies. DuckDB may retry eligible network failures and HTTP statuses according to the
-      session's retry settings, but never retries a `POST`.
+      The session timeout applies. Retries use the budget attached with `[[http_request_set_budget]]`, or a fresh
+      budget with the configured retry limits for this send if none is attached. DuckDB may retry eligible network
+      failures and HTTP statuses within that budget, but never retries a `POST`.
 
       Callbacks for this send run one at a time, before the call returns. They receive neither informational responses
       nor redirects that DuckDB follows. They must not modify, resend or destroy the active request, or unwind across
