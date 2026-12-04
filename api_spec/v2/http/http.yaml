@@ -14,6 +14,11 @@ module: http
 # create a session, from the file system operation whose path DuckDB already checked, but checks that depend on how
 # a session was created may be error prone. This needs the file system provider API. Until then the URL is what is
 # checked.
+#
+# FIXME: DECIDE: do we want requests to be able to outlive the session? Currently, a request must be destroyed
+# before its session is. See `[[http_session_destroy]]`.
+#
+# FIXME: Define how the retry hook reports retries, corrections and the final outcome to a shared budget.
 
 #-----------------------------------------------------------------------------------------------------------------------
 # Enums
@@ -79,8 +84,6 @@ handles:
 
       A request must be used from one thread at a time. Its response callbacks are optional and remain set across
       sends until replaced or cleared. The caller owns their user data and must keep it valid while registered.
-
-      FIXME: DECIDE: a request must be destroyed before its session is. See `[[http_session_destroy]]`.
 
   http_headers:
     description: |
@@ -211,7 +214,6 @@ functions:
         description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
     return_type: ERROR
 
-  # FIXME: DECIDE: do we want requests to be able to outlive the session?
   http_session_destroy:
     lifecycle:
       - [ "unstable", "v2.1.0", "2026-11-17" ]
@@ -230,7 +232,6 @@ functions:
   #---------------------------------------------------------------------------------------------------------------------
   # Budget
   #---------------------------------------------------------------------------------------------------------------------
-  # FIXME: Define how the retry hook reports retries, corrections and the final outcome to a shared budget.
   http_budget_create:
     lifecycle:
       - [ "unstable", "v2.1.0", "2026-12-03" ]
