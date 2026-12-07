@@ -25,7 +25,7 @@
         "serialize_property": "qualified_name.Catalog()",
         "type": "Identifier",
         "serialize_until": "v2.0.0",
-        "wire_only": true
+        "serialization_only": true
       },
       {
         "id": 102,
@@ -33,7 +33,7 @@
         "serialize_property": "qualified_name.Schema()",
         "type": "Identifier",
         "serialize_until": "v2.0.0",
-        "wire_only": true
+        "serialization_only": true
       },
       {
         "id": 103,
@@ -111,7 +111,7 @@
         "name": "name",
         "serialize_property": "qualified_name.Name()",
         "type": "Identifier",
-        "wire_only": true
+        "serialization_only": true
       },
       {
         "id": 201,
@@ -123,7 +123,7 @@
         "name": "index_type",
         "type": "DeprecatedIndexType",
         "status": "deleted",
-        "wire_only": true
+        "serialization_only": true
       },
       {
         "id": 203,
@@ -186,7 +186,7 @@
         "name": "table",
         "serialize_property": "qualified_name.Name()",
         "type": "Identifier",
-        "wire_only": true
+        "serialization_only": true
       },
       {
         "id": 201,
@@ -253,7 +253,7 @@
         "name": "view_name",
         "serialize_property": "qualified_name.Name()",
         "type": "Identifier",
-        "wire_only": true
+        "serialization_only": true
       },
       {
         "id": 201,
@@ -322,7 +322,7 @@
         "name": "name",
         "serialize_property": "qualified_name.Name()",
         "type": "Identifier",
-        "wire_only": true
+        "serialization_only": true
       },
       {
         "id": 201,
@@ -363,7 +363,7 @@
         "name": "name",
         "serialize_property": "qualified_name.Name()",
         "type": "Identifier",
-        "wire_only": true
+        "serialization_only": true
       },
       {
         "id": 201,
@@ -402,7 +402,7 @@
         "name": "name",
         "serialize_property": "qualified_name.Name()",
         "type": "Identifier",
-        "wire_only": true
+        "serialization_only": true
       },
       {
         "id": 201,
@@ -460,7 +460,7 @@
         "name": "trigger_name",
         "serialize_property": "qualified_name.Name()",
         "type": "Identifier",
-        "wire_only": true
+        "serialization_only": true
       },
       {
         "id": 201,

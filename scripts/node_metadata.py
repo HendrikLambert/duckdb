@@ -35,19 +35,21 @@ def load_metadata(record_view, root='.', source=None, target=None):
 
 
 def _check_annotations(node):
-    for flag in ('wire_only', 'serialize_skip'):
+    for flag in ('serialization_only', 'serialize_skip'):
         if not isinstance(node.get(flag, False), bool):
             raise ValueError(f"{node['class']}: {flag} must be a boolean")
-    if node.get('wire_only') and node.get('serialize_skip'):
-        raise ValueError(f"{node['class']}: wire_only and serialize_skip cannot both be true")
+    if node.get('serialization_only') and node.get('serialize_skip'):
+        raise ValueError(f"{node['class']}: serialization_only and serialize_skip cannot both be true")
     for member in node.get('members', []):
-        for flag in ('wire_only', 'serialize_skip'):
+        for flag in ('serialization_only', 'serialize_skip'):
             if not isinstance(member.get(flag, False), bool):
                 raise ValueError(f"{node['class']}.{member['name']}: {flag} must be a boolean")
-        wire_only = node.get('wire_only') or member.get('wire_only')
+        serialization_only = node.get('serialization_only') or member.get('serialization_only')
         serialize_skip = node.get('serialize_skip') or member.get('serialize_skip')
-        if wire_only and serialize_skip:
-            raise ValueError(f"{node['class']}.{member['name']}: wire_only and serialize_skip cannot both be true")
+        if serialization_only and serialize_skip:
+            raise ValueError(
+                f"{node['class']}.{member['name']}: serialization_only and serialize_skip cannot both be true"
+            )
 
 
 def serialization_record(node):
@@ -55,11 +57,11 @@ def serialization_record(node):
     if node.get('serialize_skip'):
         return None
     record = node.copy()
-    record.pop('wire_only', None)
+    record.pop('serialization_only', None)
     record.pop('serialize_skip', None)
     if 'members' in node:
         record['members'] = [
-            {key: value for key, value in member.items() if key != 'wire_only'}
+            {key: value for key, value in member.items() if key != 'serialization_only'}
             for member in node['members']
             if not member.get('serialize_skip')
         ]
@@ -68,8 +70,8 @@ def serialization_record(node):
 
 def utility_record(node):
     _check_annotations(node)
-    if node.get('wire_only'):
+    if node.get('serialization_only'):
         return None
     if 'members' not in node:
         return node
-    return {**node, 'members': [member for member in node['members'] if not member.get('wire_only')]}
+    return {**node, 'members': [member for member in node['members'] if not member.get('serialization_only')]}

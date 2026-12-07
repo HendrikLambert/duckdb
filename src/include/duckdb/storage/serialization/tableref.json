@@ -52,14 +52,14 @@
         "name": "schema_name",
         "serialize_property": "qualified_name.Schema()",
         "type": "Identifier",
-        "wire_only": true
+        "serialization_only": true
       },
       {
         "id": 201,
         "name": "table_name",
         "serialize_property": "qualified_name.Name()",
         "type": "Identifier",
-        "wire_only": true
+        "serialization_only": true
       },
       {
         "id": 202,
@@ -71,7 +71,7 @@
         "name": "catalog_name",
         "serialize_property": "qualified_name.Catalog()",
         "type": "Identifier",
-        "wire_only": true
+        "serialization_only": true
       },
       {
         "id": 204,
@@ -387,7 +387,7 @@
         "name": "table_name",
         "serialize_property": "qualified_name.Name()",
         "type": "Identifier",
-        "wire_only": true
+        "serialization_only": true
       },
       {
         "id": 201,
@@ -404,14 +404,14 @@
         "name": "catalog_name",
         "serialize_property": "qualified_name.Catalog()",
         "type": "Identifier",
-        "wire_only": true
+        "serialization_only": true
       },
       {
         "id": 204,
         "name": "schema_name",
         "serialize_property": "qualified_name.Schema()",
         "type": "Identifier",
-        "wire_only": true
+        "serialization_only": true
       },
       {
         "id": 205,

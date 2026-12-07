@@ -18,7 +18,7 @@
         "version": "v2.0.0",
         "status": "read_only",
         "serialize_property": "GetQueryForSerialization(serializer)",
-        "wire_only": true
+        "serialization_only": true
       },
       {
         "id": 102,
@@ -328,7 +328,7 @@
         "name": "name",
         "type": "string",
         "serialize_property": "GetSerializedName()",
-        "wire_only": true
+        "serialization_only": true
       },
       {
         "name": "name",

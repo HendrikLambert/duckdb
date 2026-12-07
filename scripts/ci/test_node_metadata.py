@@ -52,9 +52,9 @@ class NodeMetadataTest(unittest.TestCase):
                         'class': 'FirstExpression',
                         'base': 'ParsedExpression',
                         'custom_implementation': True,
-                        'members': [{'name': 'wire_value', 'type': 'bool', 'wire_only': True}],
+                        'members': [{'name': 'serialized_value', 'type': 'bool', 'serialization_only': True}],
                     },
-                    {'class': 'WireExpression', 'base': 'ParsedExpression', 'wire_only': True},
+                    {'class': 'SerializationOnlyExpression', 'base': 'ParsedExpression', 'serialization_only': True},
                     {
                         'class': 'DispatchExpression',
                         'base': 'ParsedExpression',
@@ -79,15 +79,15 @@ class NodeMetadataTest(unittest.TestCase):
             cpp = output.read_text()
             self.assertLess(cpp.index('FirstExpression::Copy()'), cpp.index('LaterExpression::Copy()'))
             self.assertIn('SecondExpression::Copy()', cpp)
-            self.assertNotIn('wire_value', cpp)
-            self.assertNotIn('WireExpression', cpp)
+            self.assertNotIn('serialized_value', cpp)
+            self.assertNotIn('SerializationOnlyExpression', cpp)
             self.assertNotIn('DispatchExpression', cpp)
             self.assertNotIn('Unrelated', cpp)
 
-    def test_wire_only_field_and_published_name(self):
+    def test_serialization_only_field_and_published_name(self):
         node = {
             'class': 'Example',
-            'wire_only': False,
+            'serialization_only': False,
             'serialize_skip': False,
             'members': [
                 {
@@ -95,15 +95,21 @@ class NodeMetadataTest(unittest.TestCase):
                     'name': 'prefix',
                     'serialize_property': 'Prefix()',
                     'type': 'Identifier',
-                    'wire_only': True,
+                    'serialization_only': True,
                 },
-                {'id': 11, 'name': 'original_name', 'property': 'label', 'type': 'Identifier', 'wire_only': False},
+                {
+                    'id': 11,
+                    'name': 'original_name',
+                    'property': 'label',
+                    'type': 'Identifier',
+                    'serialization_only': False,
+                },
             ],
             'methods': {'SetPrefix': ['prefix']},
             'finalize_deserialization': ['result->Finalize();'],
         }
         cpp = self.serialize(node)
-        self.assertEqual(self.serialize({**node, 'wire_only': True}), cpp)
+        self.assertEqual(self.serialize({**node, 'serialization_only': True}), cpp)
         self.assertIn('WritePropertyWithDefault<Identifier>(10, "prefix", Prefix());', cpp)
         self.assertIn('WritePropertyWithDefault<Identifier>(11, "original_name", label);', cpp)
         self.assertIn(
@@ -218,8 +224,8 @@ class NodeMetadataTest(unittest.TestCase):
                 self.serialize(*records, error='Unknown base class "RuntimeBase" for entry "Leaf"')
 
     def test_conflicting_class_and_member_annotations(self):
-        error = 'Example.cached: wire_only and serialize_skip cannot both be true'
-        for root, member in [('wire_only', 'serialize_skip'), ('serialize_skip', 'wire_only')]:
+        error = 'Example.cached: serialization_only and serialize_skip cannot both be true'
+        for root, member in [('serialization_only', 'serialize_skip'), ('serialize_skip', 'serialization_only')]:
             node = {'class': 'Example', root: True, 'members': [{'name': 'cached', 'type': 'bool', member: True}]}
             for view in (serialization_record, utility_record):
                 with self.subTest(root=root, view=view.__name__), self.assertRaisesRegex(ValueError, error):
@@ -228,9 +234,9 @@ class NodeMetadataTest(unittest.TestCase):
 
     def test_invalid_annotations(self):
         for flags, error in [
-            ({'wire_only': 1}, 'wire_only must be a boolean'),
+            ({'serialization_only': 1}, 'serialization_only must be a boolean'),
             ({'serialize_skip': 'false'}, 'serialize_skip must be a boolean'),
-            ({'wire_only': True, 'serialize_skip': True}, 'wire_only and serialize_skip'),
+            ({'serialization_only': True, 'serialize_skip': True}, 'serialization_only and serialize_skip'),
         ]:
             for context, node in [
                 ('Example', {'class': 'Example', **flags}),
