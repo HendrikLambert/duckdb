@@ -18,7 +18,9 @@ module: http
 # FIXME: DECIDE: do we want requests to be able to outlive the session? Currently, a request must be destroyed
 # before its session is. See `[[http_session_destroy]]`.
 #
-# FIXME: Define how the retry hook reports retries, corrections and the final outcome to a shared budget.
+# FIXME: Define admission and backoff for caller-driven resends sharing a budget, including corrected requests.
+#
+# FIXME: Define how callers invalidate suspect connections, including when no retry can be admitted.
 
 #-----------------------------------------------------------------------------------------------------------------------
 # Enums
@@ -73,6 +75,9 @@ handles:
       Requests can share a budget through `[[http_request_set_budget]]`, including requests from different sessions.
       Sends sharing a budget must not overlap, including sends started from callbacks.
       Independent operations use separate budgets and still share DuckDB's per-host retry quota.
+
+      The caller reports the final operation outcome through `[[http_budget_finish]]` after validation. Individual sends
+      do not settle this budget, so keep it alive until the outcome is known.
     cleanup_with: http_budget_destroy
 
 #-----------------------------------------------------------------------------------------------------------------------
@@ -155,7 +160,8 @@ functions:
     lifecycle:
       - [ "unstable", "v2.1.0", "2026-12-03" ]
     description: |
-      Creates a budget for one logical HTTP operation using the configured retry limits.
+      Creates a budget for one logical HTTP operation using the configured retry limits. The caller owns its final
+      outcome and reports it through `[[http_budget_finish]]`.
 
       The limits are copied once and do not change when the budget is used with another session. The session is only
       used during creation, so the budget can outlive it.
@@ -177,12 +183,44 @@ functions:
           `[[error_info_destroy]]`.
     return_type: ERROR
 
+  http_budget_finish:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-12-04" ]
+    description: |
+      Reports the logical operation's final outcome after caller-side validation. Success refunds host retry quota
+      according to the quota policy, while failure leaves the charges unrefunded. This does not reset retry accounting.
+
+      Call only after every send using the budget has returned. The first call fixes the outcome. Later calls are no-ops
+      even if `success` differs. Quota is never refunded twice.
+
+      Finishing does not destroy the budget or detach its requests. A finished budget cannot be attached to a request or
+      used for another send. Those calls return `ERROR_INPUT_INVALID`. Destroy it with `[[http_budget_destroy]]` after
+      releasing all attachments.
+    role: method
+    belongs_to: http_budget
+    parameters:
+      budget:
+        type: http_budget
+        description: The budget whose operation has finished.
+      success:
+        type: bool
+        description: Whether the logical operation succeeded, as determined by the caller rather than the HTTP status
+          alone.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
   http_budget_destroy:
     lifecycle:
       - [ "unstable", "v2.1.0", "2026-12-03" ]
     description: |
       Destroys the budget, releasing its resources. All requests must have cleared or replaced their attachment to
       this budget, or been destroyed, before this call.
+
+      Destroying an unfinished budget leaves its retry quota charges unrefunded. Destruction does not report success.
 
       Null-safe: passing a null pointer or null handle is a no-op. The handle is set to null on return.
     role: destructor

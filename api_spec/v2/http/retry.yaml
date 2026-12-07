@@ -1,0 +1,174 @@
+module: http retry
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Enums
+#-----------------------------------------------------------------------------------------------------------------------
+enums:
+  HTTP_RETRY_ACTION:
+    description: |
+      The retry decision for one attempt, selected with `[[http_retry_info_set_action]]`. The action selects replay
+      eligibility and an optional throttling hint.
+
+      Explicit retry actions authorize replay of the same request, including a `POST`. The caller must establish that
+      replay is safe for this outcome. Every retry remains subject to the configured retry limits and per-host quota
+      policy. An action cannot enable retries when `http_retries=0` or choose its own delay.
+    values:
+      HTTP_RETRY_ACTION_DEFAULT:
+        value: 0
+        description: Apply DuckDB's default retry policy.
+      HTTP_RETRY_ACTION_NO_RETRY:
+        value: 1
+        description: Return the current result without retrying.
+      HTTP_RETRY_ACTION_RETRY:
+        value: 2
+        description: Request a retry, with DuckDB determining the retry class from the result.
+      HTTP_RETRY_ACTION_RETRY_THROTTLED:
+        value: 3
+        description: Request a retry using the throttling policy. Request errors keep their own retry classification.
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Handles
+#-----------------------------------------------------------------------------------------------------------------------
+handles:
+  http_retry_info:
+    description: |
+      A borrowed opaque handle to one attempt and its retry decision, supplied to `[[http_on_retry]]`. The caller does
+      not create or destroy it. The handle and the views returned by its getters are valid only until the callback
+      returns.
+
+      The info handle is mutable for selecting a retry action. Its request, response and request error are const.
+      Exactly one of the response and request error is present, accessible through `[[http_retry_info_get_response]]`
+      and `[[http_retry_info_get_request_error]]`.
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Callbacks
+#-----------------------------------------------------------------------------------------------------------------------
+callbacks:
+  http_on_retry:
+    description: |
+      Called after the attempt's response body has been received or its transfer has failed, before retry admission.
+      It runs for completed responses of every status and for transport failures, even when no retries remain.
+
+      Use `[[http_retry_info_set_action]]` to select the retry action. The callback must not send another request with
+      the same budget.
+
+      Reporting an error through `err` terminates the send with that error and no response, regardless of the selected
+      action. No retry callback runs after a response or content callback stops delivery or reports an error, or after
+      an exception terminates the attempt.
+    parameters:
+      info:
+        type: http_retry_info
+        description: The mutable retry info. Borrowed only until the callback returns.
+      user_data:
+        type: void
+        indirection: 1
+        description: The pointer registered with `[[http_request_set_on_retry]]`.
+      err:
+        type: error_info
+        indirection: 1
+        description: A live error slot. Set `*err`'s code and optional text to report a failure. Do not destroy it.
+    return_type: void
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Functions
+#-----------------------------------------------------------------------------------------------------------------------
+functions:
+  http_retry_info_get_request:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-12-07" ]
+    description: |
+      Borrows the const request for the current attempt. It cannot be modified, replaced, resent or destroyed, and its
+      session cannot be changed. Request reconstruction and session refresh happen outside the active send.
+    role: getter
+    belongs_to: http_retry_info
+    parameters:
+      info:
+        type: http_retry_info
+        description: The retry info.
+      request:
+        type: http_request
+        indirection: 1
+        kind: OUT
+        description: Receives the const request. Borrowed only until the retry callback returns.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_retry_info_get_response:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-12-07" ]
+    description: |
+      Borrows the const completed response. Sets `*response` to NULL for a transport failure, even if response headers
+      were delivered earlier. A NULL response is not an error from this call.
+
+      With a content callback, the response has no buffered body. Inspect the body state accumulated in the callback's
+      `user_data` instead.
+    role: getter
+    belongs_to: http_retry_info
+    parameters:
+      info:
+        type: http_retry_info
+        description: The retry info.
+      response:
+        type: http_response
+        indirection: 1
+        kind: OUT
+        description: Receives the const response, or NULL for a transport failure. Borrowed until the retry callback
+          returns.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_retry_info_get_request_error:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-12-07" ]
+    description: |
+      Borrows the const transport error. Sets `*request_error` to NULL for a completed response, regardless of its HTTP
+      status. A NULL request error is not an error from this call. Do not modify or destroy the borrowed error.
+    role: getter
+    belongs_to: http_retry_info
+    parameters:
+      info:
+        type: http_retry_info
+        description: The retry info.
+      request_error:
+        type: error_info
+        indirection: 1
+        kind: OUT
+        description: Receives the const transport error, or NULL for a completed response. Borrowed until the retry
+          callback returns.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_retry_info_set_action:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-12-07" ]
+    description: |
+      Selects the retry action to apply after the current callback returns. Each callback starts with
+      `HTTP_RETRY_ACTION_DEFAULT`, which remains selected if this function is not called. Calling it again replaces
+      the previous selection. An invalid action returns `ERROR_INPUT_INVALID` and leaves the selection unchanged.
+    role: setter
+    belongs_to: http_retry_info
+    parameters:
+      info:
+        type: http_retry_info
+        description: The retry info.
+      action:
+        type: HTTP_RETRY_ACTION
+        description: The retry action to select.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR

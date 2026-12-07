@@ -12,7 +12,7 @@ handles:
       A request is what is sent: a method, a URL, headers and, for `PUT` and `POST`, a body. It is sent with the
       configuration of the session it was created from.
 
-      A request must be used from one thread at a time. Its response callbacks are optional and remain set across
+      A request must be used from one thread at a time. Its callbacks are optional and remain set across
       sends until replaced or cleared. The caller owns their user data and must keep it valid while registered.
 
 #-----------------------------------------------------------------------------------------------------------------------
@@ -126,8 +126,12 @@ functions:
       Attaches a budget to the request. Passing NULL clears the attachment. Only call this while the request is not
       being sent.
 
-      New requests have no attached budget. Without one, each send uses a fresh budget with the configured retry limits.
-      An attachment remains set across sends, and neither attaching nor sending resets the shared budget.
+      New requests have no attached budget. Without one, each send uses a fresh budget with the configured retry limits
+      and settles its outcome automatically. An attachment remains set across sends, and neither attaching nor sending
+      resets the shared budget.
+
+      Sends with an attached budget do not settle its final outcome. The caller uses `[[http_budget_finish]]` after
+      validating the logical operation. Attaching a finished budget returns `ERROR_INPUT_INVALID`.
 
       The request borrows the budget until the attachment is cleared or replaced, or the request is destroyed.
     role: setter
@@ -150,9 +154,9 @@ functions:
     lifecycle:
       - [ "unstable", "v2.1.0", "2026-11-17" ]
     description: |
-      Borrows the mutable request headers. Use `[[http_headers_set]]` to replace a name's values,
-      `[[http_headers_append]]` to add another field line, or `[[http_headers_remove_all]]` to remove all field lines
-      for a name.
+      Borrows the request headers. They are mutable if the request handle is mutable, and const otherwise. Use
+      `[[http_headers_set]]` to replace a name's values, `[[http_headers_append]]` to add another field line, or
+      `[[http_headers_remove_all]]` to remove all field lines for a name.
 
       If the request supplies a header, all its values are used instead of the session defaults for that name.
       Defaults for other names still apply.
@@ -168,7 +172,7 @@ functions:
         type: http_headers
         indirection: 1
         kind: OUT
-        description: Receives the borrowed headers. Valid until the request is destroyed.
+        description: Receives the borrowed headers. Valid for as long as the request handle.
       err:
         type: error_info
         indirection: 1
@@ -262,6 +266,34 @@ functions:
           `[[error_info_destroy]]`.
     return_type: ERROR
 
+  http_request_set_on_retry:
+    lifecycle:
+      - [ "unstable", "v2.1.0", "2026-12-04" ]
+    description: |
+      Sets the callback that chooses the retry action after each attempt. Only call this while the request is not being
+      sent.
+
+      Without a callback, DuckDB uses `HTTP_RETRY_ACTION_DEFAULT`. Clearing the callback restores this behavior.
+    role: setter
+    belongs_to: http_request
+    parameters:
+      request:
+        type: http_request
+        description: The request.
+      callback:
+        type: http_on_retry
+        description: The callback, or NULL to clear it.
+      user_data:
+        type: void
+        indirection: 1
+        description: Optional caller-owned pointer passed to the callback. Ignored when clearing it.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
   http_request_destroy:
     lifecycle:
       - [ "unstable", "v2.1.0", "2026-11-17" ]
@@ -289,16 +321,28 @@ functions:
       The call can be made from any thread, including outside a DuckDB callback. There is no external cancellation.
       When all connections DuckDB allows are in use, the call first waits for one.
 
-      The session timeout applies. Retries use the budget attached with `[[http_request_set_budget]]`, or a fresh
-      budget with the configured retry limits for this send if none is attached. DuckDB may retry eligible network
-      failures and HTTP statuses within that budget, but never retries a `POST`.
+      The session timeout applies. Retries use the budget attached with `[[http_request_set_budget]]`, or a fresh budget
+      with the configured retry limits for this send if none is attached. Sending with a finished budget returns
+      `ERROR_INPUT_INVALID` without making an attempt.
+
+      The callback set with `[[http_request_set_on_retry]]` selects the retry action. Without one, DuckDB applies
+      `HTTP_RETRY_ACTION_DEFAULT`, which never retries a `POST`. An explicit retry action can authorize replay of a
+      `POST`. DuckDB owns admission and backoff regardless of which HTTP provider sends each attempt.
+
+      Without an attached budget, DuckDB settles the quota when the send ends using the final HTTP result and retry
+      decision. Requesting a retry, explicitly or through `DEFAULT`, rejects the current attempt for quota settlement,
+      even if the budget refuses another attempt. A delivery callback stop uses the HTTP status, while callback errors
+      and exceptions are unsuccessful outcomes. An attached budget is only settled by `[[http_budget_finish]]`, not by
+      this call.
 
       Callbacks for this send run one at a time, before the call returns. They receive neither informational responses
       nor redirects that DuckDB follows. They must not modify, resend or destroy the active request, or unwind across
-      the C boundary.
+      the C boundary. Callback errors and exceptions terminate the send without another attempt.
 
-      On success, the caller receives the response from the last attempt, even for HTTP error statuses such as
-      `404` or `500`. On failure, no response is returned. Errors include:
+      A completed HTTP response returns `ERROR_NONE`, even for HTTP error statuses such as `404` or `500`. A response or
+      content callback stop also returns `ERROR_NONE` with the response. If retry admission refuses another attempt, the
+      last result is returned under the same rules. A transport failure returns an error and no response, even if HTTP
+      headers were received. Other errors also return no response. Errors include:
 
       - `ERROR_IO_NETWORK_TIMEOUT`: connecting or transferring took too long.
       - `ERROR_IO_NETWORK_CONNECT`: the host could not be resolved or connected to.
