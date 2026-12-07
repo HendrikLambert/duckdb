@@ -29,7 +29,8 @@ enums:
     values:
       HTTP_METHOD_INVALID:
         value: 0
-        description: Not a method. The zero value, so that an uninitialized variable does not name a method; creating a request with it is an error.
+        description: Not a method. The zero value, so that an uninitialized variable does not name a method; creating a
+          request with it is an error.
       HTTP_METHOD_GET:
         value: 1
         description: A `GET` request.
@@ -128,7 +129,8 @@ functions:
       err:
         type: error_info
         indirection: 1
-        description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
     return_type: ERROR
 
   http_session_destroy:
@@ -171,7 +173,8 @@ functions:
       err:
         type: error_info
         indirection: 1
-        description: Optional. On failure, receives an opaque info handle the caller must destroy via `[[error_info_destroy]]`.
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
     return_type: ERROR
 
   http_budget_destroy:
