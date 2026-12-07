@@ -1,9 +1,12 @@
 import os
-import json
+
+if __package__:
+    from .node_metadata import load_metadata, utility_record
+else:
+    from node_metadata import load_metadata, utility_record
 
 # Paths are relative to the repository root
 REPO_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-JSON_PATH = os.path.join(REPO_ROOT, 'src', 'include', 'duckdb', 'storage', 'serialization', 'parsed_expression.json')
 OUTPUT_PATH = os.path.join(REPO_ROOT, 'src', 'common', 'util', 'util_parsed_expression.cpp')
 
 HEADER = '''//===----------------------------------------------------------------------===//
@@ -370,9 +373,6 @@ def generate_subclass_copy(entry):
 
     lines = [f'unique_ptr<ParsedExpression> {class_name}::Copy() const {{']
     lines.append(f'\tauto copy = duckdb::unique_ptr<{class_name}>(new {class_name}());')
-
-    if class_name == 'FunctionExpression' or class_name == 'WindowExpression':
-        lines.append('\tcopy->is_legacy_function_call = is_legacy_function_call;')
 
     for member in entry.get('members', []):
         if member_should_be_copied(member):
@@ -861,21 +861,18 @@ def emit(output_lines, block, first_ref):
 
 
 def main():
-    with open(JSON_PATH, 'r') as f:
-        entries = json.load(f)
-
-    # An entry that both hands off its switch case and writes its own class code is a dispatcher rather than a
-    # concrete expression - it has no members to generate these methods from
+    groups = load_metadata(utility_record, root=REPO_ROOT)
     entries = [
-        entry for entry in entries if not (entry.get('custom_implementation') and entry.get('custom_switch_code'))
+        entry
+        for group in groups
+        for entry in group['records']
+        if entry['class'] == 'ParsedExpression' or entry.get('base') == 'ParsedExpression'
+        # An entry that both hands off its switch case and writes its own class code is a dispatcher rather than a
+        # concrete expression - it has no members to generate these methods from
+        if not (entry.get('custom_implementation') and entry.get('custom_switch_code'))
     ]
-
-    # Collect base (parent) functions for inheritance
-    base_functions = []
-    for entry in entries:
-        if entry.get('class_type') == 'expression_class':
-            base_functions = entry.get('functions', [])
-            break
+    base = next(entry for entry in entries if entry['class'] == 'ParsedExpression')
+    base_functions = base.get('functions', [])
 
     output_lines = [HEADER]
     first = [True]  # mutable via list
@@ -884,7 +881,7 @@ def main():
 
     for entry in entries:
         own_functions = entry.get('functions', [])
-        is_base = entry.get('class_type') == 'expression_class'
+        is_base = entry is base
         if not is_base:
             for func in own_functions:
                 if func in base_function_set:

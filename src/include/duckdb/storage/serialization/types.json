@@ -178,12 +178,14 @@
   },
   {
     "class": "InvalidTypeInfo",
+    "wire_only": true,
     "base": "LogicalTypeInfo",
     "enum": "INVALID_TYPE_INFO",
     "custom_switch_code": "return nullptr;"
   },
   {
     "class": "GenericTypeInfo",
+    "wire_only": true,
     "base": "LogicalTypeInfo",
     "enum": "GENERIC_TYPE_INFO",
     "custom_switch_code": "result = make_uniq<LogicalTypeInfo>(type);\nbreak;"

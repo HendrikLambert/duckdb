@@ -17,7 +17,8 @@
         "type": "SelectStatement*",
         "version": "v2.0.0",
         "status": "read_only",
-        "serialize_property": "GetQueryForSerialization(serializer)"
+        "serialize_property": "GetQueryForSerialization(serializer)",
+        "wire_only": true
       },
       {
         "id": 102,
@@ -40,6 +41,11 @@
         "name": "query_node",
         "type": "QueryNode*",
         "version": "v2.0.0"
+      },
+      {
+        "name": "is_trigger_generated",
+        "type": "bool",
+        "serialize_skip": true
       }
     ],
     "constructor": [
@@ -176,6 +182,32 @@
     ]
   },
   {
+    "class": "ExternalResourceOptions",
+    "custom_implementation": true,
+    "members": [
+      {
+        "name": "parsed_params",
+        "type": "case_insensitive_map_t<ParsedExpression*>",
+        "serialize_skip": true
+      },
+      {
+        "id": 101,
+        "name": "provider",
+        "type": "string"
+      },
+      {
+        "id": 102,
+        "name": "params",
+        "type": "unordered_map<string, Value>"
+      },
+      {
+        "id": 103,
+        "name": "reference_name",
+        "type": "string"
+      }
+    ]
+  },
+  {
     "class": "BoundExternalResource",
     "includes": [
       "duckdb/planner/operator/logical_external_resource.hpp"
@@ -295,7 +327,13 @@
         "id": 100,
         "name": "name",
         "type": "string",
-        "serialize_property": "GetSerializedName()"
+        "serialize_property": "GetSerializedName()",
+        "wire_only": true
+      },
+      {
+        "name": "name",
+        "type": "Identifier",
+        "serialize_skip": true
       },
       {
         "id": 101,
@@ -563,6 +601,11 @@
         "id": 103,
         "name": "pivot_enum",
         "type": "Identifier"
+      },
+      {
+        "name": "subquery",
+        "type": "QueryNode*",
+        "serialize_skip": true
       }
     ],
     "pointer_type": "none"
@@ -588,6 +631,20 @@
       }
     ],
     "pointer_type": "none"
+  },
+  {
+    "class": "PivotValueElement",
+    "serialize_skip": true,
+    "members": [
+      {
+        "name": "values",
+        "type": "vector<Value>"
+      },
+      {
+        "name": "name",
+        "type": "string"
+      }
+    ]
   },
   {
     "class": "BoundPivotInfo",

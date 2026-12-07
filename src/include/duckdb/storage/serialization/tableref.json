@@ -51,13 +51,15 @@
         "id": 200,
         "name": "schema_name",
         "serialize_property": "qualified_name.Schema()",
-        "type": "Identifier"
+        "type": "Identifier",
+        "wire_only": true
       },
       {
         "id": 201,
         "name": "table_name",
         "serialize_property": "qualified_name.Name()",
-        "type": "Identifier"
+        "type": "Identifier",
+        "wire_only": true
       },
       {
         "id": 202,
@@ -68,7 +70,8 @@
         "id": 203,
         "name": "catalog_name",
         "serialize_property": "qualified_name.Catalog()",
-        "type": "Identifier"
+        "type": "Identifier",
+        "wire_only": true
       },
       {
         "id": 204,
@@ -241,6 +244,16 @@
         "type": "ParsedExpression*"
       },
       {
+        "name": "bind_info",
+        "type": "shared_ptr<TableFunctionInfo>",
+        "serialize_skip": true
+      },
+      {
+        "name": "subquery",
+        "type": "SelectStatement*",
+        "serialize_skip": true
+      },
+      {
         "id": 201,
         "name": "column_name_alias",
         "type": "vector<Identifier>"
@@ -346,6 +359,21 @@
         "id": 206,
         "name": "include_nulls",
         "type": "bool"
+      },
+      {
+        "name": "bound_pivot_values",
+        "type": "vector<PivotValueElement>",
+        "serialize_skip": true
+      },
+      {
+        "name": "bound_group_names",
+        "type": "vector<Identifier>",
+        "serialize_skip": true
+      },
+      {
+        "name": "bound_aggregate_names",
+        "type": "vector<Identifier>",
+        "serialize_skip": true
       }
     ]
   },
@@ -358,7 +386,8 @@
         "id": 200,
         "name": "table_name",
         "serialize_property": "qualified_name.Name()",
-        "type": "Identifier"
+        "type": "Identifier",
+        "wire_only": true
       },
       {
         "id": 201,
@@ -374,13 +403,15 @@
         "id": 203,
         "name": "catalog_name",
         "serialize_property": "qualified_name.Catalog()",
-        "type": "Identifier"
+        "type": "Identifier",
+        "wire_only": true
       },
       {
         "id": 204,
         "name": "schema_name",
         "serialize_property": "qualified_name.Schema()",
-        "type": "Identifier"
+        "type": "Identifier",
+        "wire_only": true
       },
       {
         "id": 205,

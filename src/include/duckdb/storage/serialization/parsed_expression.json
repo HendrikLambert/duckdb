@@ -22,7 +22,8 @@
         "id": 100,
         "name": "class",
         "type": "ExpressionClass",
-        "property": "expression_class"
+        "property": "expression_class",
+        "accessor": "GetExpressionClass()"
       },
       {
         "id": 101,
@@ -251,7 +252,8 @@
         "status": "read_only",
         "version": "v2.0.0",
         "serialize_property": "GetValueForSerialization()",
-        "deserialize_default": "Value()"
+        "deserialize_default": "Value()",
+        "wire_only": true
       },
       {
         "id": 201,
@@ -275,6 +277,13 @@
     "enum": "FUNCTION",
     "members": [
       {
+        "id": 211,
+        "name": "is_legacy_function_call",
+        "type": "bool",
+        "version": "v2.0.0",
+        "equals_skip": true
+      },
+      {
         "id": 200,
         "name": "qualified_name",
         "type": "QualifiedName"
@@ -284,7 +293,8 @@
         "name": "children",
         "type": "vector<unique_ptr<ParsedExpression>>",
         "version": "2.0.0",
-        "status": "deleted"
+        "status": "deleted",
+        "wire_only": true
       },
       {
         "id": 203,
@@ -434,6 +444,13 @@
         "type": "identifier_set_t",
         "serialize_property": "SerializedExcludeList()",
         "required_until": "v2.0.0",
+        "hash_skip": true,
+        "wire_only": true
+      },
+      {
+        "name": "exclude_list",
+        "type": "qualified_column_set_t",
+        "serialize_skip": true,
         "hash_skip": true
       },
       {
@@ -461,7 +478,8 @@
         "name": "unpacked",
         "type": "bool",
         "default": "false",
-        "status": "read_only"
+        "status": "read_only",
+        "wire_only": true
       },
       {
         "id": 206,
@@ -469,7 +487,7 @@
         "type": "qualified_column_set_t",
         "default": "qualified_column_set_t()",
         "serialize_property": "SerializedQualifiedExcludeList()",
-        "equals_skip": true
+        "wire_only": true
       },
       {
         "id": 207,
@@ -516,6 +534,13 @@
     "enum": "WINDOW",
     "members": [
       {
+        "id": 220,
+        "name": "is_legacy_function_call",
+        "type": "bool",
+        "version": "v2.0.0",
+        "equals_skip": true
+      },
+      {
         "id": 200,
         "name": "qualified_name",
         "type": "QualifiedName"
@@ -525,7 +550,8 @@
         "name": "children",
         "type": "vector<unique_ptr<ParsedExpression>>",
         "version": "2.0.0",
-        "status": "deleted"
+        "status": "deleted",
+        "wire_only": true
       },
       {
         "id": 204,
@@ -572,14 +598,14 @@
         "name": "offset_expr",
         "type": "ParsedExpression*",
         "serialize_property": "SerializedOffset(serializer)",
-        "equals_skip": true
+        "wire_only": true
       },
       {
         "id": 211,
         "name": "default_expr",
         "type": "ParsedExpression*",
         "serialize_property": "SerializedDefault(serializer)",
-        "equals_skip": true
+        "wire_only": true
       },
       {
         "id": 212,
@@ -638,24 +664,21 @@
         "name": "catalog",
         "serialize_property": "qualified_name.Catalog()",
         "type": "Identifier",
-        "equals_skip": true,
-        "hash_skip": true
+        "wire_only": true
       },
       {
         "id": 201,
         "name": "schema",
         "serialize_property": "qualified_name.Schema()",
         "type": "Identifier",
-        "equals_skip": true,
-        "hash_skip": true
+        "wire_only": true
       },
       {
         "id": 202,
         "name": "type_name",
         "serialize_property": "qualified_name.Name()",
         "type": "Identifier",
-        "equals_skip": true,
-        "hash_skip": true
+        "wire_only": true
       },
       {
         "id": 203,

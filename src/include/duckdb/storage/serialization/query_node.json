@@ -112,13 +112,15 @@
         "id": 201,
         "name": "left",
         "type": "QueryNode*",
-        "serialize_property": "SerializeChildNode(serializer, 0)"
+        "serialize_property": "SerializeChildNode(serializer, 0)",
+        "wire_only": true
       },
       {
         "id": 202,
         "name": "right",
         "type": "QueryNode*",
-        "serialize_property": "SerializeChildNode(serializer, 1)"
+        "serialize_property": "SerializeChildNode(serializer, 1)",
+        "wire_only": true
       },
       {
         "id": 203,
@@ -304,19 +306,22 @@
         "id": 202,
         "name": "table",
         "type": "Identifier",
-        "serialize_property": "qualified_name.Name()"
+        "serialize_property": "qualified_name.Name()",
+        "wire_only": true
       },
       {
         "id": 203,
         "name": "schema",
         "type": "Identifier",
-        "serialize_property": "qualified_name.Schema()"
+        "serialize_property": "qualified_name.Schema()",
+        "wire_only": true
       },
       {
         "id": 204,
         "name": "catalog",
         "type": "Identifier",
-        "serialize_property": "qualified_name.Catalog()"
+        "serialize_property": "qualified_name.Catalog()",
+        "wire_only": true
       },
       {
         "id": 205,

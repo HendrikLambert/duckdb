@@ -7,6 +7,11 @@ from enum import Enum
 
 from typing import Dict, Optional, Tuple, List
 
+if __package__:
+    from .node_metadata import load_metadata, serialization_record
+else:
+    from node_metadata import load_metadata, serialization_record
+
 parser = argparse.ArgumentParser(description="Generate serialization code")
 parser.add_argument("--source", type=str, help="Source directory")
 parser.add_argument("--target", type=str, help="Target directory")
@@ -21,39 +26,6 @@ class MemberVariableStatus(Enum):
     READ_ONLY = 2
     # Not serialized, not deserialized
     DELETED = 3
-
-
-def get_file_list():
-    if args.source is None:
-        targets = [
-            {
-                "source": "src/include/duckdb/storage/serialization",
-                "target": "src/storage/serialization",
-            },
-            {"source": "extension/parquet/include/", "target": "extension/parquet"},
-            {"source": "extension/json/include/", "target": "extension/json"},
-        ]
-    else:
-        targets = [
-            {"source": args.source, "target": args.target},
-        ]
-
-    file_list = []
-    for target in targets:
-        source_base = os.path.sep.join(target["source"].split("/"))
-        target_base = os.path.sep.join(target["target"].split("/"))
-        for fname in os.listdir(source_base):
-            if ".json" not in fname:
-                continue
-            if "_enums.json" in fname:
-                continue
-            file_list.append(
-                {
-                    "source": os.path.join(source_base, fname),
-                    "target": os.path.join(target_base, "serialize_" + fname.replace(".json", ".cpp")),
-                }
-            )
-    return file_list
 
 
 scripts_dir = os.path.dirname(os.path.abspath(__file__))
@@ -1022,17 +994,13 @@ def check_children_for_duplicate_members(node: SerializableClass, parents: list,
         check_children_for_duplicate_members(child, parents + [node], seen_names.copy(), seen_ids.copy())
 
 
-file_list = get_file_list()
+try:
+    groups = load_metadata(serialization_record, source=args.source, target=args.target)
+except ValueError as e:
+    exit(str(e))
 
-for entry in file_list:
-    source_path = entry["source"]
-    target_path = entry["target"]
-    with open(source_path, "r") as f:
-        try:
-            json_data = json.load(f)
-        except Exception as e:
-            print(f"Failed to parse {source_path}: {str(e)}")
-            exit(1)
+for group in groups:
+    target_path = group['target']
 
     include_list = [
         "duckdb/common/serializer/serializer.hpp",
@@ -1042,7 +1010,7 @@ for entry in file_list:
     classes: List[SerializableClass] = []
     base_class_data: Dict[str, SerializableClass] = {}
 
-    for entry in json_data:
+    for entry in group['records']:
         if "includes" in entry:
             if type(entry["includes"]) != type([]):
                 print(f"Include list must be a list, found {type(entry['includes'])} (in {str(entry)})")

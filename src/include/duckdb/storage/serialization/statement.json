@@ -117,5 +117,555 @@
         "type": "identifier_set_t"
       }
     ]
+  },
+  {
+    "class": "SQLStatement",
+    "class_type": "type",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/sql_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "type",
+        "type": "StatementType"
+      },
+      {
+        "name": "stmt_location",
+        "type": "QueryLocation"
+      },
+      {
+        "name": "named_param_map",
+        "type": "identifier_map_t<idx_t>"
+      },
+      {
+        "name": "has_anonymous_parameters",
+        "type": "bool"
+      },
+      {
+        "name": "query",
+        "type": "string"
+      }
+    ]
+  },
+  {
+    "class": "CreateStatement",
+    "base": "SQLStatement",
+    "enum": "CREATE_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/create_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "info",
+        "type": "CreateInfo*"
+      }
+    ]
+  },
+  {
+    "class": "AttachStatement",
+    "base": "SQLStatement",
+    "enum": "ATTACH_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/attach_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "info",
+        "type": "AttachInfo*"
+      }
+    ]
+  },
+  {
+    "class": "DetachStatement",
+    "base": "SQLStatement",
+    "enum": "DETACH_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/detach_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "info",
+        "type": "DetachInfo*"
+      }
+    ]
+  },
+  {
+    "class": "ConnectStatement",
+    "base": "SQLStatement",
+    "enum": "CONNECT_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/connect_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "info",
+        "type": "ConnectInfo*"
+      }
+    ]
+  },
+  {
+    "class": "DisconnectStatement",
+    "base": "SQLStatement",
+    "enum": "DISCONNECT_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/disconnect_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "info",
+        "type": "DisconnectInfo*"
+      }
+    ]
+  },
+  {
+    "class": "AlterStatement",
+    "base": "SQLStatement",
+    "enum": "ALTER_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/alter_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "info",
+        "type": "AlterInfo*"
+      }
+    ]
+  },
+  {
+    "class": "DropStatement",
+    "base": "SQLStatement",
+    "enum": "DROP_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/drop_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "info",
+        "type": "DropInfo*"
+      }
+    ]
+  },
+  {
+    "class": "ExplainStatement",
+    "base": "SQLStatement",
+    "enum": "EXPLAIN_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/explain_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "stmt",
+        "type": "SQLStatement*"
+      },
+      {
+        "name": "explain_type",
+        "type": "ExplainType"
+      },
+      {
+        "name": "allow_unsupported_sql",
+        "type": "bool"
+      },
+      {
+        "name": "format",
+        "type": "ProfilerPrintFormat"
+      }
+    ]
+  },
+  {
+    "class": "PrepareStatement",
+    "base": "SQLStatement",
+    "enum": "PREPARE_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/prepare_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "statement",
+        "type": "SQLStatement*"
+      },
+      {
+        "name": "name",
+        "type": "Identifier"
+      }
+    ]
+  },
+  {
+    "class": "ExecuteStatement",
+    "base": "SQLStatement",
+    "enum": "EXECUTE_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/execute_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "name",
+        "type": "Identifier"
+      },
+      {
+        "name": "named_values",
+        "type": "identifier_map_t<ParsedExpression*>"
+      },
+      {
+        "name": "bound_values",
+        "type": "identifier_map_t<BoundParameterData>"
+      }
+    ]
+  },
+  {
+    "class": "PragmaStatement",
+    "base": "SQLStatement",
+    "enum": "PRAGMA_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/pragma_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "info",
+        "type": "PragmaInfo*"
+      }
+    ]
+  },
+  {
+    "class": "TransactionStatement",
+    "base": "SQLStatement",
+    "enum": "TRANSACTION_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/transaction_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "info",
+        "type": "TransactionInfo*"
+      }
+    ]
+  },
+  {
+    "class": "CopyStatement",
+    "base": "SQLStatement",
+    "enum": "COPY_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/copy_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "info",
+        "type": "CopyInfo*"
+      }
+    ]
+  },
+  {
+    "class": "ExportStatement",
+    "base": "SQLStatement",
+    "enum": "EXPORT_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/export_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "info",
+        "type": "CopyInfo*"
+      },
+      {
+        "name": "database",
+        "type": "string"
+      }
+    ]
+  },
+  {
+    "class": "CopyDatabaseStatement",
+    "base": "SQLStatement",
+    "enum": "COPY_DATABASE_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/copy_database_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "from_database",
+        "type": "Identifier"
+      },
+      {
+        "name": "to_database",
+        "type": "Identifier"
+      },
+      {
+        "name": "copy_type",
+        "type": "CopyDatabaseType"
+      }
+    ]
+  },
+  {
+    "class": "LoadStatement",
+    "base": "SQLStatement",
+    "enum": "LOAD_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/load_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "info",
+        "type": "LoadInfo*"
+      }
+    ]
+  },
+  {
+    "class": "UpdateExtensionsStatement",
+    "base": "SQLStatement",
+    "enum": "UPDATE_EXTENSIONS_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/update_extensions_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "info",
+        "type": "UpdateExtensionsInfo*"
+      }
+    ]
+  },
+  {
+    "class": "VacuumStatement",
+    "base": "SQLStatement",
+    "enum": "VACUUM_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/vacuum_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "info",
+        "type": "VacuumInfo*"
+      }
+    ]
+  },
+  {
+    "class": "InsertStatement",
+    "base": "SQLStatement",
+    "enum": "INSERT_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/insert_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "node",
+        "type": "InsertQueryNode*"
+      }
+    ]
+  },
+  {
+    "class": "UpdateStatement",
+    "base": "SQLStatement",
+    "enum": "UPDATE_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/update_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "node",
+        "type": "UpdateQueryNode*"
+      }
+    ]
+  },
+  {
+    "class": "DeleteStatement",
+    "base": "SQLStatement",
+    "enum": "DELETE_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/delete_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "node",
+        "type": "DeleteQueryNode*"
+      }
+    ]
+  },
+  {
+    "class": "MergeIntoStatement",
+    "base": "SQLStatement",
+    "enum": "MERGE_INTO_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/merge_into_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "node",
+        "type": "MergeQueryNode*"
+      }
+    ]
+  },
+  {
+    "class": "CallStatement",
+    "base": "SQLStatement",
+    "enum": "CALL_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/call_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "function",
+        "type": "ParsedExpression*"
+      }
+    ]
+  },
+  {
+    "class": "MultiStatement",
+    "base": "SQLStatement",
+    "enum": "MULTI_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/multi_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "statements",
+        "type": "vector<SQLStatement*>"
+      }
+    ]
+  },
+  {
+    "class": "PassthroughStatement",
+    "base": "SQLStatement",
+    "enum": "PASSTHROUGH_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/passthrough_statement.hpp"
+    ],
+    "members": []
+  },
+  {
+    "class": "SetStatement",
+    "base": "SQLStatement",
+    "enum": "SET_STATEMENT",
+    "class_type": "set_type",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/set_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "name",
+        "type": "Identifier"
+      },
+      {
+        "name": "scope",
+        "type": "SetScope"
+      },
+      {
+        "name": "set_type",
+        "type": "SetType"
+      }
+    ]
+  },
+  {
+    "class": "SetVariableStatement",
+    "base": "SetStatement",
+    "enum": "SET",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/set_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "value",
+        "type": "ParsedExpression*"
+      }
+    ]
+  },
+  {
+    "class": "ResetVariableStatement",
+    "base": "SetStatement",
+    "enum": "RESET",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/set_statement.hpp"
+    ],
+    "members": []
+  },
+  {
+    "class": "ExternalResourceStatement",
+    "base": "SQLStatement",
+    "enum": "EXTERNAL_RESOURCE_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/external_resource_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "operation",
+        "type": "ExternalResourceOperation"
+      },
+      {
+        "name": "type",
+        "type": "string"
+      },
+      {
+        "name": "name",
+        "type": "Identifier"
+      },
+      {
+        "name": "options",
+        "type": "case_insensitive_map_t<ParsedExpression*>"
+      },
+      {
+        "name": "handle",
+        "type": "ParsedExpression*"
+      }
+    ]
+  },
+  {
+    "class": "ExtensionStatement",
+    "base": "SQLStatement",
+    "enum": "EXTENSION_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/extension_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "extension",
+        "type": "ParserExtension"
+      },
+      {
+        "name": "parse_data",
+        "type": "ParserExtensionParseData*"
+      }
+    ]
+  },
+  {
+    "class": "LogicalPlanStatement",
+    "base": "SQLStatement",
+    "enum": "LOGICAL_PLAN_STATEMENT",
+    "serialize_skip": true,
+    "includes": [
+      "duckdb/parser/statement/logical_plan_statement.hpp"
+    ],
+    "members": [
+      {
+        "name": "plan",
+        "type": "LogicalOperator*"
+      }
+    ]
   }
 ]
