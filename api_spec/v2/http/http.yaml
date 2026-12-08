@@ -80,6 +80,46 @@ handles:
       do not settle this budget, so keep it alive until the outcome is known.
     cleanup_with: http_budget_destroy
 
+  http_headers:
+    description: |
+      A borrowed opaque handle to the headers of a request or response. It is valid for as long as the handle it
+      was borrowed from. The caller does not destroy it.
+
+      Header field names are case-insensitive. Each occurrence is a separate field line with its own value.
+
+  http_request:
+    description: |
+      An owned opaque handle to an HTTP request, created with `[[http_request_create]]` and destroyed with
+      `[[http_request_destroy]]`.
+
+      A request is what is sent: a method, a URL, headers and, for `PUT` and `POST`, a body. It is sent with the
+      configuration of the session it was created from.
+
+      A request must be used from one thread at a time. Its callbacks are optional and remain set across
+      sends until replaced or cleared. The caller owns their user data and must keep it valid while registered.
+
+  http_response:
+    description: |
+      An opaque handle to an HTTP response, which owns its headers and body.
+
+      A provider borrows a mutable response while building it. The borrow ends when the provider callback returns.
+      `[[http_request_send]]` gives the caller an owned const response. It can be read after the request and
+      session are destroyed, and the caller must destroy it with `[[http_response_destroy]]`.
+
+      `[[http_on_response_start]]` receives a const response, and `[[http_retry_info_get_response]]` borrows one for the
+      retry callback. Each view is valid only until its callback returns.
+    cleanup_with: http_response_destroy
+
+  http_retry_info:
+    description: |
+      A borrowed opaque handle to one attempt and its retry decision, supplied to `[[http_on_retry]]`. The caller does
+      not create or destroy it. The handle and the views returned by its getters are valid only until the callback
+      returns.
+
+      The info handle is mutable for selecting a retry action. Its request, response and request error are const.
+      Exactly one of the response and request error is present, accessible through `[[http_retry_info_get_response]]`
+      and `[[http_retry_info_get_request_error]]`.
+
 #-----------------------------------------------------------------------------------------------------------------------
 # Functions
 #-----------------------------------------------------------------------------------------------------------------------

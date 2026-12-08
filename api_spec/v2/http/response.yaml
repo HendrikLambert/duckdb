@@ -1,22 +1,6 @@
 module: http response
 
 #-----------------------------------------------------------------------------------------------------------------------
-# Handles
-#-----------------------------------------------------------------------------------------------------------------------
-handles:
-  http_response:
-    description: |
-      An opaque handle to an HTTP response, which owns its headers and body.
-
-      A provider borrows a mutable response while building it. The borrow ends when the provider callback returns.
-      `[[http_request_send]]` gives the caller an owned const response. It can be read after the request and
-      session are destroyed, and the caller must destroy it with `[[http_response_destroy]]`.
-
-      `[[http_on_response_start]]` receives a const response, and `[[http_retry_info_get_response]]` borrows one for the
-      retry callback. Each view is valid only until its callback returns.
-    cleanup_with: http_response_destroy
-
-#-----------------------------------------------------------------------------------------------------------------------
 # Functions
 #-----------------------------------------------------------------------------------------------------------------------
 functions:

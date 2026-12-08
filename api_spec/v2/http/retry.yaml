@@ -27,20 +27,6 @@ enums:
         description: Request a retry using the throttling policy. Request errors keep their own retry classification.
 
 #-----------------------------------------------------------------------------------------------------------------------
-# Handles
-#-----------------------------------------------------------------------------------------------------------------------
-handles:
-  http_retry_info:
-    description: |
-      A borrowed opaque handle to one attempt and its retry decision, supplied to `[[http_on_retry]]`. The caller does
-      not create or destroy it. The handle and the views returned by its getters are valid only until the callback
-      returns.
-
-      The info handle is mutable for selecting a retry action. Its request, response and request error are const.
-      Exactly one of the response and request error is present, accessible through `[[http_retry_info_get_response]]`
-      and `[[http_retry_info_get_request_error]]`.
-
-#-----------------------------------------------------------------------------------------------------------------------
 # Callbacks
 #-----------------------------------------------------------------------------------------------------------------------
 callbacks:

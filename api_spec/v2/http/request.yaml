@@ -1,21 +1,6 @@
 module: http request
 
 #-----------------------------------------------------------------------------------------------------------------------
-# Handles
-#-----------------------------------------------------------------------------------------------------------------------
-handles:
-  http_request:
-    description: |
-      An owned opaque handle to an HTTP request, created with `[[http_request_create]]` and destroyed with
-      `[[http_request_destroy]]`.
-
-      A request is what is sent: a method, a URL, headers and, for `PUT` and `POST`, a body. It is sent with the
-      configuration of the session it was created from.
-
-      A request must be used from one thread at a time. Its callbacks are optional and remain set across
-      sends until replaced or cleared. The caller owns their user data and must keep it valid while registered.
-
-#-----------------------------------------------------------------------------------------------------------------------
 # Callbacks
 #-----------------------------------------------------------------------------------------------------------------------
 callbacks:

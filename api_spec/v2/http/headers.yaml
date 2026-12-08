@@ -1,17 +1,6 @@
 module: http headers
 
 #-----------------------------------------------------------------------------------------------------------------------
-# Handles
-#-----------------------------------------------------------------------------------------------------------------------
-handles:
-  http_headers:
-    description: |
-      A borrowed opaque handle to the headers of a request or response. It is valid for as long as the handle it
-      was borrowed from. The caller does not destroy it.
-
-      Header field names are case-insensitive. Each occurrence is a separate field line with its own value.
-
-#-----------------------------------------------------------------------------------------------------------------------
 # Functions
 #-----------------------------------------------------------------------------------------------------------------------
 functions:
