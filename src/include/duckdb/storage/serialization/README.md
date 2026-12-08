@@ -1,4 +1,4 @@
-`generate_serialization.py` and `generate_util.py` read the schema files directly in this directory, `extension/parquet/include` and `extension/json/include`. They skip enum files (`*_enums.json`) and do not scan subdirectories. The utility generator currently emits methods only for the `ParsedExpression` family.
+`generate_serialization.py`, `generate_util.py` and `generate_parsed_ast_visitor.py` read the schema files directly in this directory, `extension/parquet/include` and `extension/json/include`. They skip enum files (`*_enums.json`) and do not scan subdirectories. The utility generator currently emits methods only for the `ParsedExpression` family.
 
 To regenerate serialization code from the repository root:
 
@@ -19,5 +19,9 @@ On a class such as `PivotValueElement`, `serialize_skip: true` excludes the whol
 On a class record, `serialization_base` names the parent used for serialization and deserialization. `cpp_base` names the C++ parent for inherited-member traversal. If `cpp_base` is omitted, the structural view uses `serialization_base`. A runtime-only class with a parent uses `cpp_base`. The legacy record key `base` is accepted as an alias for `serialization_base`. If both are present their values must match. Member-level `base` is unchanged.
 
 For example, `SelectStatement` has only `cpp_base: SQLStatement`. It serializes independently, including `named_param_map` as wire field 101, but inherits that member from `SQLStatement` in C++. `CreateMacroInfo` has `serialization_base: CreateInfo` and `cpp_base: CreateFunctionInfo`. The runtime description is still partial: not every C++ parent or wire projection is identified.
+
+The const visitor supports only `ConstantExpression`, `FunctionExpression` and their reachable helpers (`FunctionArgument`, `OrderModifier` and `OrderByNode`). Class names in the structural view it indexes must be unique across the default input directories.
+
+For pointer-shaped members, the visitor currently tests and dereferences the accessor result, so it needs a pointer-like result. The utility generator can use a reference getter for a required child.
 
 `serialization_only` and `serialize_skip` are boolean flags. They cannot both be true on a class or member, or when one is set on a class and the other on one of its members.

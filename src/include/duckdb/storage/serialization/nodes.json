@@ -338,7 +338,8 @@
       {
         "id": 101,
         "name": "expression",
-        "type": "unique_ptr<ParsedExpression>"
+        "type": "unique_ptr<ParsedExpression>",
+        "accessor": "TryGetExpression()"
       }
     ],
     "constructor": [

@@ -9,6 +9,7 @@
 #pragma once
 
 #include "duckdb/common/identifier.hpp"
+#include "duckdb/common/optional_ptr.hpp"
 #include "duckdb/common/vector.hpp"
 #include "duckdb/parser/parsed_expression.hpp"
 #include "duckdb/parser/qualified_name.hpp"
@@ -52,6 +53,9 @@ public:
 	}
 	const ParsedExpression &GetExpression() const {
 		return *expression;
+	}
+	optional_ptr<const ParsedExpression> TryGetExpression() const {
+		return expression.get();
 	}
 
 	FunctionArgument Copy() const {

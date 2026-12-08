@@ -47,6 +47,7 @@ add_library_unity(
   test_parse_load_statement.cpp
   test_parse_external_resource_source.cpp
   test_parse_logical_type.cpp
+  test_parsed_ast_visitor.cpp
   test_parser_statement.cpp
   test_parse_memory_limit_slurm.cpp
   test_pipeline_broadcast_exchange.cpp
