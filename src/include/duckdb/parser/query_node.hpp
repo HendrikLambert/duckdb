@@ -44,6 +44,8 @@ public:
 public:
 	string ToString() const;
 	CommonTableExpressionMap Copy() const;
+	DUCKDB_API void AcceptVisitor(ParsedASTVisitor &visitor) const;
+	DUCKDB_API void VisitChildren(ParsedASTVisitor &visitor) const;
 
 	void Serialize(Serializer &serializer) const;
 	static CommonTableExpressionMap Deserialize(Deserializer &deserializer);
@@ -64,6 +66,7 @@ public:
 	CommonTableExpressionMap cte_map;
 
 public:
+	DUCKDB_API virtual void AcceptVisitor(ParsedASTVisitor &visitor) const;
 	//! Convert the query node to a string
 	virtual string ToString() const = 0;
 
@@ -80,6 +83,7 @@ public:
 	static void VerifyDeserialized(const unique_ptr<QueryNode> &node);
 
 protected:
+	DUCKDB_API void VisitChildren(ParsedASTVisitor &visitor) const;
 	//! Copy base QueryNode properties from another expression to this one,
 	//! used in Copy method
 	void CopyProperties(QueryNode &other) const;

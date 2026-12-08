@@ -7,9 +7,25 @@
 #include "duckdb/common/limits.hpp"
 #include "duckdb/parser/common_table_expression_info.hpp"
 #include "duckdb/parser/result_modifier.hpp"
+#include "duckdb/parser/parsed_ast_visitor.hpp"
+
 namespace duckdb {
 
 CommonTableExpressionMap::CommonTableExpressionMap() {
+}
+
+void CommonTableExpressionMap::AcceptVisitor(ParsedASTVisitor &visitor) const {
+	visitor.Dispatch(*this);
+}
+
+void CommonTableExpressionMap::VisitChildren(ParsedASTVisitor &visitor) const {
+	for (const auto &entry : map) {
+		if (!entry.second) {
+			visitor.Unsupported("CommonTableExpressionMap.entry");
+			continue;
+		}
+		visitor.Walk(*entry.second);
+	}
 }
 
 CommonTableExpressionMap CommonTableExpressionMap::Copy() const {
@@ -81,6 +97,21 @@ string CommonTableExpressionMap::ToString() const {
 		first_cte = false;
 	}
 	return result + " ";
+}
+
+void QueryNode::AcceptVisitor(ParsedASTVisitor &visitor) const {
+	visitor.Unsupported("QueryNode");
+}
+
+void QueryNode::VisitChildren(ParsedASTVisitor &visitor) const {
+	visitor.Walk(cte_map);
+	for (const auto &modifier : modifiers) {
+		if (!modifier) {
+			visitor.Unsupported("QueryNode.modifiers");
+			continue;
+		}
+		visitor.Walk(*modifier);
+	}
 }
 
 string QueryNode::ResultModifiersToString() const {

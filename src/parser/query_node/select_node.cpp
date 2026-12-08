@@ -1,5 +1,6 @@
 #include "duckdb/parser/query_node/select_node.hpp"
 #include "duckdb/parser/expression_util.hpp"
+#include "duckdb/parser/parsed_ast_visitor.hpp"
 #include "duckdb/common/serializer/serializer.hpp"
 #include "duckdb/parser/tableref/subqueryref.hpp"
 
@@ -7,6 +8,39 @@ namespace duckdb {
 
 SelectNode::SelectNode()
     : QueryNode(QueryNodeType::SELECT_NODE), aggregate_handling(AggregateHandling::STANDARD_HANDLING) {
+}
+
+void SelectNode::AcceptVisitor(ParsedASTVisitor &visitor) const {
+	visitor.Dispatch(*this);
+}
+
+void SelectNode::VisitChildren(ParsedASTVisitor &visitor) const {
+	QueryNode::VisitChildren(visitor);
+	for (const auto &projection : select_list) {
+		if (!projection) {
+			visitor.Unsupported("SelectNode.select_list");
+			continue;
+		}
+		visitor.Walk(*projection);
+	}
+	if (from_table) {
+		visitor.Walk(*from_table);
+	} else {
+		visitor.Unsupported("SelectNode.from_table");
+	}
+	if (where_clause) {
+		visitor.Walk(*where_clause);
+	}
+	visitor.Walk(groups);
+	if (having) {
+		visitor.Walk(*having);
+	}
+	if (qualify) {
+		visitor.Walk(*qualify);
+	}
+	if (sample) {
+		visitor.Unsupported("SelectNode.sample");
+	}
 }
 
 string SelectNode::ToString() const {

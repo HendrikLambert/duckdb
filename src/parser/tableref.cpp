@@ -2,12 +2,26 @@
 
 #include "duckdb/common/printer.hpp"
 #include "duckdb/parser/keyword_helper.hpp"
+#include "duckdb/parser/parsed_ast_visitor.hpp"
 #include "duckdb/common/enum_util.hpp"
 #include "duckdb/common/to_string.hpp"
 #include "duckdb/parser/statement/select_statement.hpp"
 #include "duckdb/parser/tableref/list.hpp"
 
 namespace duckdb {
+
+void TableRef::AcceptVisitor(ParsedASTVisitor &visitor) const {
+	visitor.Unsupported("TableRef");
+}
+
+void TableRef::VisitChildren(ParsedASTVisitor &visitor) const {
+	if (sample) {
+		visitor.Unsupported("TableRef.sample");
+	}
+	if (external_dependency) {
+		visitor.Unsupported("TableRef.external_dependency");
+	}
+}
 
 string TableRef::BaseToString(string result) const {
 	vector<Identifier> column_name_alias;

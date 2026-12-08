@@ -51,6 +51,9 @@ public:
 	}
 
 public:
+	DUCKDB_API void AcceptVisitor(ParsedASTVisitor &visitor) const override;
+	DUCKDB_API void VisitChildren(ParsedASTVisitor &visitor) const;
+
 	string ToString() const override;
 	bool Equals(const TableRef &other_p) const override;
 	unique_ptr<TableRef> Copy() override;

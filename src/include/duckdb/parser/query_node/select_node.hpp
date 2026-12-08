@@ -43,6 +43,9 @@ public:
 	unique_ptr<SampleOptions> sample;
 
 public:
+	DUCKDB_API void AcceptVisitor(ParsedASTVisitor &visitor) const override;
+	DUCKDB_API void VisitChildren(ParsedASTVisitor &visitor) const;
+
 	//! Convert the query node to a string
 	string ToString() const override;
 

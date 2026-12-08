@@ -1,6 +1,7 @@
 #include "duckdb/parser/common_table_expression_info.hpp"
 #include "duckdb/common/exception.hpp"
 #include "duckdb/common/serializer/serializer.hpp"
+#include "duckdb/parser/parsed_ast_visitor.hpp"
 #include "duckdb/parser/statement/select_statement.hpp"
 
 namespace duckdb {
@@ -15,6 +16,32 @@ CommonTableExpressionInfo::CommonTableExpressionInfo(unique_ptr<SelectStatement>
 	} else if (query) {
 		this->query_node = std::move(query->node);
 	}
+}
+
+void CommonTableExpressionInfo::AcceptVisitor(ParsedASTVisitor &visitor) const {
+	visitor.Dispatch(*this);
+}
+
+void CommonTableExpressionInfo::VisitChildren(ParsedASTVisitor &visitor) const {
+	for (const auto &key : key_targets) {
+		if (!key) {
+			visitor.Unsupported("CommonTableExpressionInfo.key_targets");
+			continue;
+		}
+		visitor.Walk(*key);
+	}
+	for (const auto &aggregate : payload_aggregates) {
+		if (!aggregate) {
+			visitor.Unsupported("CommonTableExpressionInfo.payload_aggregates");
+			continue;
+		}
+		visitor.Walk(*aggregate);
+	}
+	if (!query_node) {
+		visitor.Unsupported("CommonTableExpressionInfo.query_node");
+		return;
+	}
+	visitor.Walk(*query_node);
 }
 
 unique_ptr<CommonTableExpressionInfo> CommonTableExpressionInfo::Copy() const {

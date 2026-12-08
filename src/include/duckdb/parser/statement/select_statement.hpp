@@ -34,6 +34,9 @@ protected:
 	SelectStatement(const SelectStatement &other);
 
 public:
+	DUCKDB_API void AcceptVisitor(ParsedASTVisitor &visitor) const override;
+	DUCKDB_API void VisitChildren(ParsedASTVisitor &visitor) const;
+
 	//! Convert the SELECT statement to a string
 
 	DUCKDB_API string ToString() const override;

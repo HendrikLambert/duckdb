@@ -1,10 +1,22 @@
 #include "duckdb/parser/tableref/basetableref.hpp"
 
 #include "duckdb/parser/keyword_helper.hpp"
+#include "duckdb/parser/parsed_ast_visitor.hpp"
 #include "duckdb/common/serializer/serializer.hpp"
 #include "duckdb/common/serializer/deserializer.hpp"
 
 namespace duckdb {
+
+void BaseTableRef::AcceptVisitor(ParsedASTVisitor &visitor) const {
+	visitor.Dispatch(*this);
+}
+
+void BaseTableRef::VisitChildren(ParsedASTVisitor &visitor) const {
+	TableRef::VisitChildren(visitor);
+	if (at_clause) {
+		visitor.Unsupported("BaseTableRef.at_clause");
+	}
+}
 
 string BaseTableRef::ToString() const {
 	string result = GetQualifiedName().ToString();

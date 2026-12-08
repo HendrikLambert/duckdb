@@ -15,6 +15,7 @@ add_library_unity(
   column_list.cpp
   constraint.cpp
   expression_util.cpp
+  group_by_node.cpp
   keyword_helper.cpp
   literal.cpp
   parsed_ast_visitor.cpp
@@ -25,6 +26,7 @@ add_library_unity(
   query_error_context.cpp
   query_node.cpp
   result_modifier.cpp
+  sql_statement.cpp
   token_iterator.cpp
   tableref.cpp)
 set(ALL_OBJECT_FILES

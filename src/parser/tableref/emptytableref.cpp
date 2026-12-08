@@ -1,6 +1,16 @@
 #include "duckdb/parser/tableref/emptytableref.hpp"
 
+#include "duckdb/parser/parsed_ast_visitor.hpp"
+
 namespace duckdb {
+
+void EmptyTableRef::AcceptVisitor(ParsedASTVisitor &visitor) const {
+	visitor.Dispatch(*this);
+}
+
+void EmptyTableRef::VisitChildren(ParsedASTVisitor &visitor) const {
+	TableRef::VisitChildren(visitor);
+}
 
 string EmptyTableRef::ToString() const {
 	return "";

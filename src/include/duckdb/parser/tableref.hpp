@@ -18,6 +18,8 @@
 
 namespace duckdb {
 
+class ParsedASTVisitor;
+
 //! Represents a generic expression that returns a table.
 class TableRef {
 public:
@@ -41,6 +43,7 @@ public:
 	vector<Identifier> column_name_alias;
 
 public:
+	DUCKDB_API virtual void AcceptVisitor(ParsedASTVisitor &visitor) const;
 	//! Convert the object to a string
 	virtual string ToString() const = 0;
 	void Print();
@@ -76,6 +79,7 @@ public:
 	}
 
 protected:
+	DUCKDB_API void VisitChildren(ParsedASTVisitor &visitor) const;
 	string BaseToString(string result) const;
 	string BaseToString(string result, const vector<Identifier> &column_name_alias) const;
 	string AliasToString(const vector<Identifier> &column_name_alias) const;

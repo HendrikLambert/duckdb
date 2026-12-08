@@ -25,6 +25,9 @@ public:
 	vector<GroupingSet> grouping_sets;
 
 public:
+	DUCKDB_API void AcceptVisitor(ParsedASTVisitor &visitor) const;
+	DUCKDB_API void VisitChildren(ParsedASTVisitor &visitor) const;
+
 	GroupByNode Copy() {
 		GroupByNode node;
 		node.group_expressions.reserve(group_expressions.size());

@@ -1,6 +1,20 @@
 #include "duckdb/parser/statement/select_statement.hpp"
 
+#include "duckdb/parser/parsed_ast_visitor.hpp"
+
 namespace duckdb {
+
+void SelectStatement::AcceptVisitor(ParsedASTVisitor &visitor) const {
+	visitor.Dispatch(*this);
+}
+
+void SelectStatement::VisitChildren(ParsedASTVisitor &visitor) const {
+	if (!node) {
+		visitor.Unsupported("SelectStatement.node");
+		return;
+	}
+	visitor.Walk(*node);
+}
 
 SelectStatement::SelectStatement(const SelectStatement &other) : SQLStatement(other), node(other.node->Copy()) {
 }

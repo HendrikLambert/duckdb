@@ -17,6 +17,8 @@
 
 namespace duckdb {
 
+class ParsedASTVisitor;
+
 //! SQLStatement is the base class of any type of SQL statement.
 class SQLStatement {
 public:
@@ -43,6 +45,7 @@ protected:
 	SQLStatement(const SQLStatement &other) = default;
 
 public:
+	DUCKDB_API virtual void AcceptVisitor(ParsedASTVisitor &visitor) const;
 	virtual string ToString() const = 0;
 	//! Create a copy of this SelectStatement
 	DUCKDB_API virtual unique_ptr<SQLStatement> Copy() const = 0;
