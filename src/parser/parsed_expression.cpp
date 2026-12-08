@@ -1,6 +1,7 @@
 #include "duckdb/main/client_context.hpp"
 
 #include "duckdb/parser/parsed_expression.hpp"
+#include "duckdb/parser/parsed_ast_visitor.hpp"
 #include "duckdb/common/types/hash.hpp"
 #include "duckdb/parser/expression/list.hpp"
 #include "duckdb/parser/parsed_expression_iterator.hpp"
@@ -8,6 +9,10 @@
 #include "duckdb/parser/expression_util.hpp"
 
 namespace duckdb {
+
+void ParsedExpression::AcceptVisitor(ParsedASTVisitor &visitor) const {
+	visitor.Unsupported("ParsedExpression");
+}
 
 bool ParsedExpression::IsAggregate() const {
 	bool is_aggregate = false;

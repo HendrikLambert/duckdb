@@ -1,7 +1,12 @@
 #include "duckdb/parser/result_modifier.hpp"
 #include "duckdb/parser/expression_util.hpp"
+#include "duckdb/parser/parsed_ast_visitor.hpp"
 
 namespace duckdb {
+
+void ResultModifier::AcceptVisitor(ParsedASTVisitor &visitor) const {
+	visitor.Unsupported("ResultModifier");
+}
 
 bool ResultModifier::Equals(const ResultModifier &other) const {
 	return type == other.type;
@@ -70,6 +75,16 @@ unique_ptr<ResultModifier> DistinctModifier::Copy() const {
 	return std::move(copy);
 }
 
+void OrderModifier::AcceptVisitor(ParsedASTVisitor &visitor) const {
+	visitor.Dispatch(*this);
+}
+
+void OrderModifier::VisitChildren(ParsedASTVisitor &visitor) const {
+	for (const auto &order : orders) {
+		visitor.Walk(order);
+	}
+}
+
 bool OrderModifier::Equals(const ResultModifier &other_p) const {
 	if (!ResultModifier::Equals(other_p)) {
 		return false;
@@ -105,6 +120,18 @@ unique_ptr<ResultModifier> OrderModifier::Copy() const {
 		copy->orders.emplace_back(order.type, order.null_order, order.expression->Copy());
 	}
 	return std::move(copy);
+}
+
+void OrderByNode::AcceptVisitor(ParsedASTVisitor &visitor) const {
+	visitor.Dispatch(*this);
+}
+
+void OrderByNode::VisitChildren(ParsedASTVisitor &visitor) const {
+	if (!expression) {
+		visitor.Unsupported("OrderByNode.expression");
+		return;
+	}
+	visitor.Walk(*expression);
 }
 
 string OrderByNode::ToString() const {

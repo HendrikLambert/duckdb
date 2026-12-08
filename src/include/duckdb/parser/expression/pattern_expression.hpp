@@ -36,6 +36,9 @@ public:
 	}
 
 public:
+	DUCKDB_API void AcceptVisitor(ParsedASTVisitor &visitor) const override;
+	DUCKDB_API void VisitChildren(ParsedASTVisitor &visitor) const;
+
 	string ToString() const override;
 
 	bool Equals(const ParsedExpression &other) const override;
@@ -55,6 +58,9 @@ public:
 	                     bool excluded_p = false, bool reluctant_p = false);
 
 public:
+	DUCKDB_API void AcceptVisitor(ParsedASTVisitor &visitor) const override;
+	DUCKDB_API void VisitChildren(ParsedASTVisitor &visitor) const;
+
 	//! The quantifier as it is written after the part it applies to, empty when both bounds are unset
 	static string QuantifierString(optional_idx min_count, optional_idx max_count, bool reluctant);
 
@@ -84,6 +90,9 @@ public:
 	}
 
 public:
+	DUCKDB_API void AcceptVisitor(ParsedASTVisitor &visitor) const override;
+	DUCKDB_API void VisitChildren(ParsedASTVisitor &visitor) const;
+
 	string ToString() const override;
 
 	bool Equals(const ParsedExpression &other) const override;
@@ -105,6 +114,9 @@ public:
 	}
 
 public:
+	DUCKDB_API void AcceptVisitor(ParsedASTVisitor &visitor) const override;
+	DUCKDB_API void VisitChildren(ParsedASTVisitor &visitor) const;
+
 	string ToString() const override;
 
 	bool Equals(const ParsedExpression &other) const override;

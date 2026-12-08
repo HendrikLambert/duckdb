@@ -3,6 +3,7 @@
 #include <utility>
 #include "duckdb/common/string_util.hpp"
 #include "duckdb/parser/keyword_helper.hpp"
+#include "duckdb/parser/parsed_ast_visitor.hpp"
 #include "duckdb/common/exception.hpp"
 #include "duckdb/common/types/hash.hpp"
 #include "duckdb/common/serializer/serializer.hpp"
@@ -56,6 +57,34 @@ FunctionExpression::FunctionExpression(const Identifier &function_name, vector<F
                                        bool distinct, bool is_operator, bool export_state)
     : FunctionExpression(QualifiedName(function_name), std::move(children), std::move(filter), std::move(order_bys),
                          distinct, is_operator, export_state) {
+}
+
+void FunctionArgument::AcceptVisitor(ParsedASTVisitor &visitor) const {
+	visitor.Dispatch(*this);
+}
+
+void FunctionArgument::VisitChildren(ParsedASTVisitor &visitor) const {
+	if (!expression) {
+		visitor.Unsupported("FunctionArgument.expression");
+		return;
+	}
+	visitor.Walk(*expression);
+}
+
+void FunctionExpression::AcceptVisitor(ParsedASTVisitor &visitor) const {
+	visitor.Dispatch(*this);
+}
+
+void FunctionExpression::VisitChildren(ParsedASTVisitor &visitor) const {
+	if (filter) {
+		visitor.Walk(*filter);
+	}
+	if (order_bys) {
+		visitor.Walk(*order_bys);
+	}
+	for (const auto &argument : arguments) {
+		visitor.Walk(argument);
+	}
 }
 
 bool FunctionExpression::RendersAsStructLiteral() const {

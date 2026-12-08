@@ -4,6 +4,7 @@
 #include "duckdb/common/string_util.hpp"
 #include "duckdb/planner/binding_alias.hpp"
 #include "duckdb/parser/keyword_helper.hpp"
+#include "duckdb/parser/parsed_ast_visitor.hpp"
 
 namespace duckdb {
 
@@ -44,6 +45,13 @@ ColumnRefExpression::ColumnRefExpression(vector<Identifier> column_names_p)
 		D_ASSERT(!col_name.empty());
 	}
 #endif
+}
+
+void ColumnRefExpression::AcceptVisitor(ParsedASTVisitor &visitor) const {
+	visitor.Dispatch(*this);
+}
+
+void ColumnRefExpression::VisitChildren(ParsedASTVisitor &visitor) const {
 }
 
 bool ColumnRefExpression::IsQualified() const {

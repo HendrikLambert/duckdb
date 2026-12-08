@@ -17,6 +17,7 @@ add_library_unity(
   expression_util.cpp
   keyword_helper.cpp
   literal.cpp
+  parsed_ast_visitor.cpp
   parsed_expression.cpp
   parsed_expression_iterator.cpp
   parser.cpp

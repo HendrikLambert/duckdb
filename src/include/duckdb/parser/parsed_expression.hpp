@@ -14,6 +14,7 @@
 
 namespace duckdb {
 class Deserializer;
+class ParsedASTVisitor;
 class ParsedExpression;
 class Serializer;
 
@@ -196,6 +197,9 @@ public:
 
 	virtual void Serialize(Serializer &serializer) const;
 	static unique_ptr<ParsedExpression> Deserialize(Deserializer &deserializer);
+
+	DUCKDB_API virtual void AcceptVisitor(ParsedASTVisitor &visitor) const;
+
 	//! Throws a SerializationException if a deserialized expression does not have a valid shape
 	//! Only this expression is verified - its children are verified when they are deserialized
 	void VerifyDeserialized();

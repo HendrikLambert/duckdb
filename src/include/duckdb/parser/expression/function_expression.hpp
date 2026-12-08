@@ -68,6 +68,9 @@ public:
 		return !expression && !other.expression;
 	}
 
+	DUCKDB_API void AcceptVisitor(ParsedASTVisitor &visitor) const;
+	DUCKDB_API void VisitChildren(ParsedASTVisitor &visitor) const;
+
 	hash_t Hash() const;
 
 	string ToString() const {
@@ -157,6 +160,9 @@ public:
 	bool &ExportStateMutable() {
 		return export_state;
 	}
+
+	DUCKDB_API void AcceptVisitor(ParsedASTVisitor &visitor) const override;
+	DUCKDB_API void VisitChildren(ParsedASTVisitor &visitor) const;
 
 	string ToString() const override;
 

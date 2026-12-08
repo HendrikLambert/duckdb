@@ -5,6 +5,7 @@
 #include "duckdb/common/serializer/serializer.hpp"
 #include "duckdb/common/string_util.hpp"
 #include "duckdb/common/to_string.hpp"
+#include "duckdb/parser/parsed_ast_visitor.hpp"
 
 namespace duckdb {
 
@@ -27,6 +28,20 @@ unique_ptr<ParsedExpression> PatternExpression::Deserialize(Deserializer &deseri
 //===--------------------------------------------------------------------===//
 // Concatenation
 //===--------------------------------------------------------------------===//
+void ConcatenationExpression::AcceptVisitor(ParsedASTVisitor &visitor) const {
+	visitor.Dispatch(*this);
+}
+
+void ConcatenationExpression::VisitChildren(ParsedASTVisitor &visitor) const {
+	for (const auto &child : children) {
+		if (!child) {
+			visitor.Unsupported("ConcatenationExpression.children");
+			continue;
+		}
+		visitor.Walk(*child);
+	}
+}
+
 string ConcatenationExpression::ToString() const {
 	// the parentheses keep a quantifier on the concatenation as a whole from binding to its last part
 	return "(" +
@@ -74,6 +89,18 @@ QuantifiedExpression::QuantifiedExpression(unique_ptr<ParsedExpression> child_p,
 	if (min_count.IsValid() && max_count.IsValid() && min_count.GetIndex() > max_count.GetIndex()) {
 		throw ParserException("Min count cannot be larger than max count");
 	}
+}
+
+void QuantifiedExpression::AcceptVisitor(ParsedASTVisitor &visitor) const {
+	visitor.Dispatch(*this);
+}
+
+void QuantifiedExpression::VisitChildren(ParsedASTVisitor &visitor) const {
+	if (!child) {
+		visitor.Unsupported("QuantifiedExpression.child");
+		return;
+	}
+	visitor.Walk(*child);
 }
 
 string QuantifiedExpression::QuantifierString(optional_idx min_count, optional_idx max_count, bool reluctant) {
@@ -145,6 +172,23 @@ unique_ptr<ParsedExpression> QuantifiedExpression::Deserialize(Deserializer &des
 //===--------------------------------------------------------------------===//
 // Alternation
 //===--------------------------------------------------------------------===//
+void AlternationExpression::AcceptVisitor(ParsedASTVisitor &visitor) const {
+	visitor.Dispatch(*this);
+}
+
+void AlternationExpression::VisitChildren(ParsedASTVisitor &visitor) const {
+	if (child_left) {
+		visitor.Walk(*child_left);
+	} else {
+		visitor.Unsupported("AlternationExpression.child_left");
+	}
+	if (child_right) {
+		visitor.Walk(*child_right);
+	} else {
+		visitor.Unsupported("AlternationExpression.child_right");
+	}
+}
+
 string AlternationExpression::ToString() const {
 	// the parentheses keep a quantifier from binding to the right hand side alone, and the spaces keep
 	// the bar out of a neighbouring quantifier
@@ -181,6 +225,13 @@ unique_ptr<ParsedExpression> AlternationExpression::Deserialize(Deserializer &de
 //===--------------------------------------------------------------------===//
 // Anchor
 //===--------------------------------------------------------------------===//
+void AnchorExpression::AcceptVisitor(ParsedASTVisitor &visitor) const {
+	visitor.Dispatch(*this);
+}
+
+void AnchorExpression::VisitChildren(ParsedASTVisitor &visitor) const {
+}
+
 string AnchorExpression::ToString() const {
 	return at_end ? "$" : "^";
 }

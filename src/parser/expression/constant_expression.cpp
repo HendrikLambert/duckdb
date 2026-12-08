@@ -2,6 +2,7 @@
 
 #include "duckdb/common/types/decimal.hpp"
 #include "duckdb/common/types/value.hpp"
+#include "duckdb/parser/parsed_ast_visitor.hpp"
 
 namespace duckdb {
 
@@ -10,6 +11,13 @@ ConstantExpression::ConstantExpression() : ParsedExpression(ExpressionType::VALU
 
 ConstantExpression::ConstantExpression(Literal literal_p)
     : ParsedExpression(ExpressionType::VALUE_CONSTANT, ExpressionClass::CONSTANT), literal(std::move(literal_p)) {
+}
+
+void ConstantExpression::AcceptVisitor(ParsedASTVisitor &visitor) const {
+	visitor.Dispatch(*this);
+}
+
+void ConstantExpression::VisitChildren(ParsedASTVisitor &visitor) const {
 }
 
 string ConstantExpression::ToString() const {

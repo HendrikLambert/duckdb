@@ -48,6 +48,8 @@ public:
 	virtual void Serialize(Serializer &serializer) const;
 	static unique_ptr<ResultModifier> Deserialize(Deserializer &deserializer);
 
+	DUCKDB_API virtual void AcceptVisitor(ParsedASTVisitor &visitor) const;
+
 public:
 	template <class TARGET>
 	TARGET &Cast() {
@@ -80,6 +82,9 @@ struct OrderByNode {
 	unique_ptr<ParsedExpression> expression;
 
 public:
+	DUCKDB_API void AcceptVisitor(ParsedASTVisitor &visitor) const;
+	DUCKDB_API void VisitChildren(ParsedASTVisitor &visitor) const;
+
 	string ToString() const;
 
 	void Serialize(Serializer &serializer) const;
@@ -124,6 +129,9 @@ public:
 	vector<OrderByNode> orders;
 
 public:
+	DUCKDB_API void AcceptVisitor(ParsedASTVisitor &visitor) const override;
+	DUCKDB_API void VisitChildren(ParsedASTVisitor &visitor) const;
+
 	bool Equals(const ResultModifier &other) const override;
 	unique_ptr<ResultModifier> Copy() const override;
 

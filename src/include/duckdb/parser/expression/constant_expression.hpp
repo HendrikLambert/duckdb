@@ -46,6 +46,9 @@ public:
 	DUCKDB_API static bool RequiresTypeWitness(const LogicalType &type);
 
 public:
+	DUCKDB_API void AcceptVisitor(ParsedASTVisitor &visitor) const override;
+	DUCKDB_API void VisitChildren(ParsedASTVisitor &visitor) const;
+
 	string ToString() const override;
 
 	bool Equals(const ParsedExpression &other) const override;

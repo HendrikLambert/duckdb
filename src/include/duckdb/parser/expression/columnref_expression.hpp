@@ -44,6 +44,9 @@ public:
 		return false;
 	}
 
+	DUCKDB_API void AcceptVisitor(ParsedASTVisitor &visitor) const override;
+	DUCKDB_API void VisitChildren(ParsedASTVisitor &visitor) const;
+
 	Identifier GetName() const override;
 	string ToString() const override;
 
