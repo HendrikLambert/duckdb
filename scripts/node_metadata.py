@@ -52,26 +52,41 @@ def _check_annotations(node):
             )
 
 
-def serialization_record(node):
+def _record_with_base(node, *, cpp):
+    """Project the appropriate parent onto the generators' existing base key."""
     _check_annotations(node)
-    if node.get('serialize_skip'):
-        return None
     record = node.copy()
+    if 'serialization_base' in record:
+        parent = record.pop('serialization_base')
+        if 'base' in record and record['base'] != parent:
+            raise ValueError(f"{node['class']}: base and serialization_base disagree")
+        record['base'] = parent
+    if 'cpp_base' in record:
+        parent = record.pop('cpp_base')
+        if cpp:
+            record['base'] = parent
+    return record
+
+
+def serialization_record(node):
+    record = _record_with_base(node, cpp=False)
+    if record.get('serialize_skip'):
+        return None
     record.pop('serialization_only', None)
     record.pop('serialize_skip', None)
-    if 'members' in node:
+    if 'members' in record:
         record['members'] = [
             {key: value for key, value in member.items() if key != 'serialization_only'}
-            for member in node['members']
+            for member in record['members']
             if not member.get('serialize_skip')
         ]
     return record
 
 
 def utility_record(node):
-    _check_annotations(node)
-    if node.get('serialization_only'):
+    record = _record_with_base(node, cpp=True)
+    if record.get('serialization_only'):
         return None
-    if 'members' not in node:
-        return node
-    return {**node, 'members': [member for member in node['members'] if not member.get('serialization_only')]}
+    if 'members' in record:
+        record['members'] = [member for member in record['members'] if not member.get('serialization_only')]
+    return record

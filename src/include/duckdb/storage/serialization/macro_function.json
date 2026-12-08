@@ -44,7 +44,7 @@
   },
   {
     "class": "ScalarMacroFunction",
-    "base": "MacroFunction",
+    "serialization_base": "MacroFunction",
     "enum": "SCALAR_MACRO",
     "includes": [
       "duckdb/function/scalar_macro_function.hpp"
@@ -59,7 +59,7 @@
   },
   {
     "class": "TableMacroFunction",
-    "base": "MacroFunction",
+    "serialization_base": "MacroFunction",
     "enum": "TABLE_MACRO",
     "includes": [
       "duckdb/function/table_macro_function.hpp"

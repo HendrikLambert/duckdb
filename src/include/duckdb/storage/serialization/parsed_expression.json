@@ -57,7 +57,7 @@
   },
   {
     "class": "BetweenExpression",
-    "base": "ParsedExpression",
+    "serialization_base": "ParsedExpression",
     "enum": "BETWEEN",
     "members": [
       {
@@ -85,7 +85,7 @@
   },
   {
     "class": "CaseExpression",
-    "base": "ParsedExpression",
+    "serialization_base": "ParsedExpression",
     "enum": "CASE",
     "use_legacy_serialization": "v2.1.0",
     "members": [
@@ -124,7 +124,7 @@
   },
   {
     "class": "CastExpression",
-    "base": "ParsedExpression",
+    "serialization_base": "ParsedExpression",
     "enum": "CAST",
     "members": [
       {
@@ -149,7 +149,7 @@
   },
   {
     "class": "CollateExpression",
-    "base": "ParsedExpression",
+    "serialization_base": "ParsedExpression",
     "enum": "COLLATE",
     "members": [
       {
@@ -168,7 +168,7 @@
   },
   {
     "class": "ColumnRefExpression",
-    "base": "ParsedExpression",
+    "serialization_base": "ParsedExpression",
     "enum": "COLUMN_REF",
     "members": [
       {
@@ -180,7 +180,7 @@
   },
   {
     "class": "LambdaRefExpression",
-    "base": "ParsedExpression",
+    "serialization_base": "ParsedExpression",
     "enum": "LAMBDA_REF",
     "members": [
       {
@@ -201,7 +201,7 @@
   },
   {
     "class": "ComparisonExpression",
-    "base": "ParsedExpression",
+    "serialization_base": "ParsedExpression",
     "enum": "COMPARISON",
     "members": [
       {
@@ -225,7 +225,7 @@
   },
   {
     "class": "ConjunctionExpression",
-    "base": "ParsedExpression",
+    "serialization_base": "ParsedExpression",
     "enum": "CONJUNCTION",
     "members": [
       {
@@ -242,7 +242,7 @@
   },
   {
     "class": "ConstantExpression",
-    "base": "ParsedExpression",
+    "serialization_base": "ParsedExpression",
     "enum": "CONSTANT",
     "members": [
       {
@@ -267,13 +267,13 @@
   },
   {
     "class": "DefaultExpression",
-    "base": "ParsedExpression",
+    "serialization_base": "ParsedExpression",
     "enum": "DEFAULT",
     "members": []
   },
   {
     "class": "FunctionExpression",
-    "base": "ParsedExpression",
+    "serialization_base": "ParsedExpression",
     "enum": "FUNCTION",
     "members": [
       {
@@ -347,7 +347,7 @@
   },
   {
     "class": "LambdaExpression",
-    "base": "ParsedExpression",
+    "serialization_base": "ParsedExpression",
     "enum": "LAMBDA",
     "members": [
       {
@@ -381,7 +381,7 @@
   },
   {
     "class": "OperatorExpression",
-    "base": "ParsedExpression",
+    "serialization_base": "ParsedExpression",
     "enum": "OPERATOR",
     "custom_implementation": true,
     "members": [
@@ -399,7 +399,7 @@
   },
   {
     "class": "ParameterExpression",
-    "base": "ParsedExpression",
+    "serialization_base": "ParsedExpression",
     "enum": "PARAMETER",
     "members": [
       {
@@ -411,14 +411,14 @@
   },
   {
     "class": "PatternExpression",
-    "base": "ParsedExpression",
+    "serialization_base": "ParsedExpression",
     "enum": "PATTERN",
     "custom_implementation": true,
     "custom_switch_code": "result = PatternExpression::Deserialize(deserializer);\nbreak;"
   },
   {
     "class": "PositionalReferenceExpression",
-    "base": "ParsedExpression",
+    "serialization_base": "ParsedExpression",
     "enum": "POSITIONAL_REFERENCE",
     "members": [
       {
@@ -430,7 +430,7 @@
   },
   {
     "class": "StarExpression",
-    "base": "ParsedExpression",
+    "serialization_base": "ParsedExpression",
     "enum": "STAR",
     "members": [
       {
@@ -500,7 +500,7 @@
   },
   {
     "class": "SubqueryExpression",
-    "base": "ParsedExpression",
+    "serialization_base": "ParsedExpression",
     "enum": "SUBQUERY",
     "members": [
       {
@@ -530,7 +530,7 @@
   },
   {
     "class": "WindowExpression",
-    "base": "ParsedExpression",
+    "serialization_base": "ParsedExpression",
     "enum": "WINDOW",
     "members": [
       {
@@ -656,7 +656,7 @@
   },
   {
     "class": "TypeExpression",
-    "base": "ParsedExpression",
+    "serialization_base": "ParsedExpression",
     "enum": "TYPE",
     "members": [
       {

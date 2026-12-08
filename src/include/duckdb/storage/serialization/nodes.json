@@ -457,7 +457,7 @@
   },
   {
     "class": "ReservoirSample",
-    "base": "BlockingSample",
+    "serialization_base": "BlockingSample",
     "enum": "RESERVOIR_SAMPLE",
     "includes": [],
     "members": [
@@ -479,7 +479,7 @@
   },
   {
     "class": "ReservoirSamplePercentage",
-    "base": "BlockingSample",
+    "serialization_base": "BlockingSample",
     "enum": "RESERVOIR_PERCENTAGE_SAMPLE",
     "includes": [],
     "members": [

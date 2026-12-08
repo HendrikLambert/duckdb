@@ -44,7 +44,7 @@
   },
   {
     "class": "LegacyBoundBetweenExpression",
-    "base": "Expression",
+    "serialization_base": "Expression",
     "enum": "LEGACY_BOUND_BETWEEN",
     "includes": [
       "duckdb/planner/expression/legacy_bound_between_expression.hpp"
@@ -81,7 +81,7 @@
   },
   {
     "class": "BoundCaseExpression",
-    "base": "Expression",
+    "serialization_base": "Expression",
     "enum": "BOUND_CASE",
     "use_legacy_serialization": "v2.1.0",
     "members": [
@@ -111,7 +111,7 @@
   },
   {
     "class": "BoundCaseOperandExpression",
-    "base": "Expression",
+    "serialization_base": "Expression",
     "enum": "BOUND_CASE_OPERAND",
     "members": [
       {
@@ -124,7 +124,7 @@
   },
   {
     "class": "LegacyBoundCastExpression",
-    "base": "Expression",
+    "serialization_base": "Expression",
     "enum": "LEGACY_BOUND_CAST",
     "includes": [
       "duckdb/planner/expression/legacy_bound_cast_expression.hpp"
@@ -151,7 +151,7 @@
   },
   {
     "class": "BoundColumnRefExpression",
-    "base": "Expression",
+    "serialization_base": "Expression",
     "enum": "BOUND_COLUMN_REF",
     "members": [
       {
@@ -174,7 +174,7 @@
   },
   {
     "class": "LegacyBoundComparisonExpression",
-    "base": "Expression",
+    "serialization_base": "Expression",
     "enum": "LEGACY_BOUND_COMPARISON",
     "includes": [
       "duckdb/planner/expression/legacy_bound_comparison_expression.hpp"
@@ -196,7 +196,7 @@
   },
   {
     "class": "BoundConjunctionExpression",
-    "base": "Expression",
+    "serialization_base": "Expression",
     "enum": "BOUND_CONJUNCTION",
     "members": [
       {
@@ -209,7 +209,7 @@
   },
   {
     "class": "BoundConstantExpression",
-    "base": "Expression",
+    "serialization_base": "Expression",
     "enum": "BOUND_CONSTANT",
     "members": [
       {
@@ -222,7 +222,7 @@
   },
   {
     "class": "BoundDefaultExpression",
-    "base": "Expression",
+    "serialization_base": "Expression",
     "enum": "BOUND_DEFAULT",
     "members": [
       {
@@ -235,7 +235,7 @@
   },
   {
     "class": "BoundLambdaExpression",
-    "base": "Expression",
+    "serialization_base": "Expression",
     "enum": "BOUND_LAMBDA",
     "members": [
       {
@@ -268,7 +268,7 @@
   },
   {
     "class": "BoundLambdaRefExpression",
-    "base": "Expression",
+    "serialization_base": "Expression",
     "enum": "BOUND_LAMBDA_REF",
     "members": [
       {
@@ -297,7 +297,7 @@
   },
   {
     "class": "BoundOperatorExpression",
-    "base": "Expression",
+    "serialization_base": "Expression",
     "enum": "BOUND_OPERATOR",
     "members": [
       {
@@ -315,7 +315,7 @@
   },
   {
     "class": "BoundParameterExpression",
-    "base": "Expression",
+    "serialization_base": "Expression",
     "enum": "BOUND_PARAMETER",
     "members": [
       {
@@ -338,7 +338,7 @@
   },
   {
     "class": "BoundReferenceExpression",
-    "base": "Expression",
+    "serialization_base": "Expression",
     "enum": "BOUND_REF",
     "members": [
       {
@@ -356,7 +356,7 @@
   },
   {
     "class": "BoundUnnestExpression",
-    "base": "Expression",
+    "serialization_base": "Expression",
     "enum": "BOUND_UNNEST",
     "members": [
       {
@@ -374,19 +374,19 @@
   },
   {
     "class": "BoundFunctionExpression",
-    "base": "Expression",
+    "serialization_base": "Expression",
     "enum": "BOUND_FUNCTION",
     "custom_implementation": true
   },
   {
     "class": "BoundAggregateExpression",
-    "base": "Expression",
+    "serialization_base": "Expression",
     "enum": "BOUND_AGGREGATE",
     "custom_implementation": true
   },
   {
     "class": "BoundWindowExpression",
-    "base": "Expression",
+    "serialization_base": "Expression",
     "enum": "BOUND_WINDOW",
     "custom_implementation": true
   }

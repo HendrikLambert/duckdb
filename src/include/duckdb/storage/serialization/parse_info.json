@@ -15,7 +15,7 @@
   },
   {
     "class": "AlterInfo",
-    "base": "ParseInfo",
+    "serialization_base": "ParseInfo",
     "enum": "ALTER_INFO",
     "class_type": "type",
     "includes": [
@@ -82,7 +82,7 @@
   },
   {
     "class": "AlterTableInfo",
-    "base": "AlterInfo",
+    "serialization_base": "AlterInfo",
     "enum": "ALTER_TABLE",
     "class_type": "alter_table_type",
     "includes": [
@@ -98,7 +98,7 @@
   },
   {
     "class": "RenameColumnInfo",
-    "base": "AlterTableInfo",
+    "serialization_base": "AlterTableInfo",
     "enum": "RENAME_COLUMN",
     "members": [
       {
@@ -115,7 +115,7 @@
   },
   {
     "class": "RenameFieldInfo",
-    "base": "AlterTableInfo",
+    "serialization_base": "AlterTableInfo",
     "enum": "RENAME_FIELD",
     "members": [
       {
@@ -132,7 +132,7 @@
   },
   {
     "class": "RenameTableInfo",
-    "base": "AlterTableInfo",
+    "serialization_base": "AlterTableInfo",
     "enum": "RENAME_TABLE",
     "members": [
       {
@@ -144,7 +144,7 @@
   },
   {
     "class": "AddColumnInfo",
-    "base": "AlterTableInfo",
+    "serialization_base": "AlterTableInfo",
     "enum": "ADD_COLUMN",
     "members": [
       {
@@ -176,7 +176,7 @@
   },
   {
     "class": "AddFieldInfo",
-    "base": "AlterTableInfo",
+    "serialization_base": "AlterTableInfo",
     "enum": "ADD_FIELD",
     "members": [
       {
@@ -201,7 +201,7 @@
   },
   {
     "class": "RemoveColumnInfo",
-    "base": "AlterTableInfo",
+    "serialization_base": "AlterTableInfo",
     "enum": "REMOVE_COLUMN",
     "members": [
       {
@@ -223,7 +223,7 @@
   },
   {
     "class": "RemoveFieldInfo",
-    "base": "AlterTableInfo",
+    "serialization_base": "AlterTableInfo",
     "enum": "REMOVE_FIELD",
     "members": [
       {
@@ -245,7 +245,7 @@
   },
   {
     "class": "ChangeColumnTypeInfo",
-    "base": "AlterTableInfo",
+    "serialization_base": "AlterTableInfo",
     "enum": "ALTER_COLUMN_TYPE",
     "finalize_deserialization": [
       "if (result->column_path.empty()) {",
@@ -281,7 +281,7 @@
   },
   {
     "class": "SetDefaultInfo",
-    "base": "AlterTableInfo",
+    "serialization_base": "AlterTableInfo",
     "enum": "SET_DEFAULT",
     "finalize_deserialization": [
       "if (result->column_path.empty()) {",
@@ -312,7 +312,7 @@
   },
   {
     "class": "AlterForeignKeyInfo",
-    "base": "AlterTableInfo",
+    "serialization_base": "AlterTableInfo",
     "enum": "FOREIGN_KEY_CONSTRAINT",
     "members": [
       {
@@ -350,7 +350,7 @@
   },
   {
     "class": "SetNotNullInfo",
-    "base": "AlterTableInfo",
+    "serialization_base": "AlterTableInfo",
     "enum": "SET_NOT_NULL",
     "finalize_deserialization": [
       "if (result->column_path.empty()) {",
@@ -376,7 +376,7 @@
   },
   {
     "class": "DropNotNullInfo",
-    "base": "AlterTableInfo",
+    "serialization_base": "AlterTableInfo",
     "enum": "DROP_NOT_NULL",
     "finalize_deserialization": [
       "if (result->column_path.empty()) {",
@@ -402,7 +402,7 @@
   },
   {
     "class": "SetCommentInfo",
-    "base": "AlterInfo",
+    "serialization_base": "AlterInfo",
     "enum": "SET_COMMENT",
     "members": [
       {
@@ -419,7 +419,7 @@
   },
   {
     "class": "ChangeOwnershipInfo",
-    "base": "AlterInfo",
+    "serialization_base": "AlterInfo",
     "enum": "CHANGE_OWNERSHIP",
     "members": [
       {
@@ -441,7 +441,7 @@
   },
   {
     "class": "SetColumnCommentInfo",
-    "base": "AlterInfo",
+    "serialization_base": "AlterInfo",
     "enum": "SET_COLUMN_COMMENT",
     "includes": [
       "duckdb/parser/parsed_data/comment_on_column_info.hpp"
@@ -466,7 +466,7 @@
   },
   {
     "class": "AlterViewInfo",
-    "base": "AlterInfo",
+    "serialization_base": "AlterInfo",
     "enum": "ALTER_VIEW",
     "class_type": "alter_view_type",
     "members": [
@@ -479,7 +479,7 @@
   },
   {
     "class": "RenameViewInfo",
-    "base": "AlterViewInfo",
+    "serialization_base": "AlterViewInfo",
     "enum": "RENAME_VIEW",
     "members": [
       {
@@ -491,7 +491,7 @@
   },
   {
     "class": "AlterDatabaseInfo",
-    "base": "AlterInfo",
+    "serialization_base": "AlterInfo",
     "enum": "ALTER_DATABASE",
     "class_type": "alter_database_type",
     "includes": [
@@ -507,7 +507,7 @@
   },
   {
     "class": "RenameDatabaseInfo",
-    "base": "AlterDatabaseInfo",
+    "serialization_base": "AlterDatabaseInfo",
     "enum": "RENAME_DATABASE",
     "members": [
       {
@@ -519,7 +519,7 @@
   },
   {
     "class": "AlterMacroInfo",
-    "base": "AlterInfo",
+    "serialization_base": "AlterInfo",
     "enum": "ALTER_MACRO",
     "class_type": "alter_macro_type",
     "includes": [
@@ -540,7 +540,7 @@
   },
   {
     "class": "RemoveMacroOverloadInfo",
-    "base": "AlterMacroInfo",
+    "serialization_base": "AlterMacroInfo",
     "enum": "REMOVE_OVERLOAD",
     "members": [
       {
@@ -552,7 +552,7 @@
   },
   {
     "class": "AlterSchemaInfo",
-    "base": "AlterInfo",
+    "serialization_base": "AlterInfo",
     "enum": "ALTER_SCHEMA",
     "class_type": "alter_schema_type",
     "includes": [
@@ -568,7 +568,7 @@
   },
   {
     "class": "SetSchemaOptionsInfo",
-    "base": "AlterSchemaInfo",
+    "serialization_base": "AlterSchemaInfo",
     "enum": "SET_SCHEMA_OPTIONS",
     "members": [
       {
@@ -580,7 +580,7 @@
   },
   {
     "class": "ResetSchemaOptionsInfo",
-    "base": "AlterSchemaInfo",
+    "serialization_base": "AlterSchemaInfo",
     "enum": "RESET_SCHEMA_OPTIONS",
     "members": [
       {
@@ -592,7 +592,7 @@
   },
   {
     "class": "AttachInfo",
-    "base": "ParseInfo",
+    "serialization_base": "ParseInfo",
     "enum": "ATTACH_INFO",
     "includes": [
       "duckdb/parser/parsed_data/attach_info.hpp"
@@ -638,7 +638,7 @@
   },
   {
     "class": "CopyDatabaseInfo",
-    "base": "ParseInfo",
+    "serialization_base": "ParseInfo",
     "enum": "COPY_DATABASE_INFO",
     "includes": [
       "duckdb/parser/parsed_data/copy_database_info.hpp"
@@ -658,7 +658,7 @@
   },
   {
     "class": "CopyInfo",
-    "base": "ParseInfo",
+    "serialization_base": "ParseInfo",
     "enum": "COPY_INFO",
     "includes": [
       "duckdb/parser/parsed_data/copy_info.hpp"
@@ -754,7 +754,7 @@
   },
   {
     "class": "DetachInfo",
-    "base": "ParseInfo",
+    "serialization_base": "ParseInfo",
     "enum": "DETACH_INFO",
     "includes": [
       "duckdb/parser/parsed_data/detach_info.hpp"
@@ -774,7 +774,7 @@
   },
   {
     "class": "ConnectInfo",
-    "base": "ParseInfo",
+    "serialization_base": "ParseInfo",
     "enum": "CONNECT_INFO",
     "includes": [
       "duckdb/parser/parsed_data/connect_info.hpp"
@@ -814,7 +814,7 @@
   },
   {
     "class": "DisconnectInfo",
-    "base": "ParseInfo",
+    "serialization_base": "ParseInfo",
     "enum": "DISCONNECT_INFO",
     "includes": [
       "duckdb/parser/parsed_data/disconnect_info.hpp"
@@ -823,7 +823,7 @@
   },
   {
     "class": "DropInfo",
-    "base": "ParseInfo",
+    "serialization_base": "ParseInfo",
     "enum": "DROP_INFO",
     "includes": [
       "duckdb/parser/parsed_data/drop_info.hpp"
@@ -899,7 +899,7 @@
   },
   {
     "class": "LoadInfo",
-    "base": "ParseInfo",
+    "serialization_base": "ParseInfo",
     "enum": "LOAD_INFO",
     "includes": [
       "duckdb/parser/parsed_data/load_info.hpp"
@@ -967,7 +967,7 @@
   },
   {
     "class": "UpdateExtensionsInfo",
-    "base": "ParseInfo",
+    "serialization_base": "ParseInfo",
     "enum": "UPDATE_EXTENSIONS_INFO",
     "includes": [
       "duckdb/parser/parsed_data/update_extensions_info.hpp"
@@ -982,7 +982,7 @@
   },
   {
     "class": "PragmaInfo",
-    "base": "ParseInfo",
+    "serialization_base": "ParseInfo",
     "enum": "PRAGMA_INFO",
     "includes": [
       "duckdb/parser/parsed_data/pragma_info.hpp"
@@ -1007,7 +1007,7 @@
   },
   {
     "class": "TransactionInfo",
-    "base": "ParseInfo",
+    "serialization_base": "ParseInfo",
     "enum": "TRANSACTION_INFO",
     "includes": [
       "duckdb/parser/parsed_data/transaction_info.hpp"
@@ -1044,7 +1044,7 @@
   },
   {
     "class": "VacuumInfo",
-    "base": "ParseInfo",
+    "serialization_base": "ParseInfo",
     "enum": "VACUUM_INFO",
     "includes": [
       "duckdb/parser/parsed_data/vacuum_info.hpp"
@@ -1077,7 +1077,7 @@
   },
   {
     "class": "BoundExportData",
-    "base": "ParseInfo",
+    "serialization_base": "ParseInfo",
     "enum": "BOUND_EXPORT_DATA",
     "includes": [
       "duckdb/parser/parsed_data/exported_table_data.hpp"
@@ -1092,7 +1092,7 @@
   },
   {
     "class": "AddConstraintInfo",
-    "base": "AlterTableInfo",
+    "serialization_base": "AlterTableInfo",
     "enum": "ADD_CONSTRAINT",
     "members": [
       {
@@ -1104,7 +1104,7 @@
   },
   {
     "class": "SetPartitionedByInfo",
-    "base": "AlterTableInfo",
+    "serialization_base": "AlterTableInfo",
     "enum": "SET_PARTITIONED_BY",
     "members": [
       {
@@ -1116,7 +1116,7 @@
   },
   {
     "class": "SetSortedByInfo",
-    "base": "AlterTableInfo",
+    "serialization_base": "AlterTableInfo",
     "enum": "SET_SORTED_BY",
     "members": [
       {
@@ -1128,7 +1128,7 @@
   },
   {
     "class": "SetTableOptionsInfo",
-    "base": "AlterTableInfo",
+    "serialization_base": "AlterTableInfo",
     "enum": "SET_TABLE_OPTIONS",
     "members": [
       {
@@ -1140,7 +1140,7 @@
   },
   {
     "class": "ResetTableOptionsInfo",
-    "base": "AlterTableInfo",
+    "serialization_base": "AlterTableInfo",
     "enum": "RESET_TABLE_OPTIONS",
     "members": [
       {

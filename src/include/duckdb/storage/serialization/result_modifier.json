@@ -15,7 +15,7 @@
   },
   {
     "class": "LimitModifier",
-    "base": "ResultModifier",
+    "serialization_base": "ResultModifier",
     "enum": "LIMIT_MODIFIER",
     "members": [
       {
@@ -39,7 +39,7 @@
   },
   {
     "class": "DistinctModifier",
-    "base": "ResultModifier",
+    "serialization_base": "ResultModifier",
     "enum": "DISTINCT_MODIFIER",
     "members": [
       {
@@ -51,7 +51,7 @@
   },
   {
     "class": "OrderModifier",
-    "base": "ResultModifier",
+    "serialization_base": "ResultModifier",
     "enum": "ORDER_MODIFIER",
     "members": [
       {
@@ -63,7 +63,7 @@
   },
   {
     "class": "LegacyLimitPercentModifier",
-    "base": "ResultModifier",
+    "serialization_base": "ResultModifier",
     "enum": "LEGACY_LIMIT_PERCENT_MODIFIER",
     "members": [
       {

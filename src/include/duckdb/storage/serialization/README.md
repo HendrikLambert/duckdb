@@ -16,6 +16,8 @@ Conversely, a member marked `serialize_skip: true` exists in C++ but not on the 
 
 On a class such as `PivotValueElement`, `serialize_skip: true` excludes the whole record from serialization. The utility view keeps the class and its members. No member needs a wire ID or its own `serialize_skip` flag.
 
-The runtime description is partial: not all wire projections are distinguished from C++ fields, and `base` can describe wire inheritance rather than the immediate C++ base. `SelectStatement` is a standalone wire record that lists the inherited `named_param_map`. The `CreateMacroInfo` record names `CreateInfo` rather than its immediate base, `CreateFunctionInfo`.
+On a class record, `serialization_base` names the parent used for serialization and deserialization. `cpp_base` names the C++ parent for inherited-member traversal. If `cpp_base` is omitted, the structural view uses `serialization_base`. A runtime-only class with a parent uses `cpp_base`. The legacy record key `base` is accepted as an alias for `serialization_base`. If both are present their values must match. Member-level `base` is unchanged.
+
+For example, `SelectStatement` has only `cpp_base: SQLStatement`. It serializes independently, including `named_param_map` as wire field 101, but inherits that member from `SQLStatement` in C++. `CreateMacroInfo` has `serialization_base: CreateInfo` and `cpp_base: CreateFunctionInfo`. The runtime description is still partial: not every C++ parent or wire projection is identified.
 
 `serialization_only` and `serialize_skip` are boolean flags. They cannot both be true on a class or member, or when one is set on a class and the other on one of its members.

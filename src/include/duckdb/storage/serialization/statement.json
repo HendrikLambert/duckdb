@@ -1,6 +1,7 @@
 [
   {
     "class": "SelectStatement",
+    "cpp_base": "SQLStatement",
     "includes": [
       "duckdb/parser/statement/select_statement.hpp"
     ],
@@ -13,7 +14,8 @@
       {
         "id": 101,
         "name": "named_param_map",
-        "type": "identifier_map_t<idx_t>"
+        "type": "identifier_map_t<idx_t>",
+        "serialization_only": true
       }
     ]
   },
@@ -150,7 +152,7 @@
   },
   {
     "class": "CreateStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "CREATE_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -165,7 +167,7 @@
   },
   {
     "class": "AttachStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "ATTACH_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -180,7 +182,7 @@
   },
   {
     "class": "DetachStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "DETACH_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -195,7 +197,7 @@
   },
   {
     "class": "ConnectStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "CONNECT_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -210,7 +212,7 @@
   },
   {
     "class": "DisconnectStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "DISCONNECT_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -225,7 +227,7 @@
   },
   {
     "class": "AlterStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "ALTER_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -240,7 +242,7 @@
   },
   {
     "class": "DropStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "DROP_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -255,7 +257,7 @@
   },
   {
     "class": "ExplainStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "EXPLAIN_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -282,7 +284,7 @@
   },
   {
     "class": "PrepareStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "PREPARE_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -301,7 +303,7 @@
   },
   {
     "class": "ExecuteStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "EXECUTE_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -324,7 +326,7 @@
   },
   {
     "class": "PragmaStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "PRAGMA_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -339,7 +341,7 @@
   },
   {
     "class": "TransactionStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "TRANSACTION_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -354,7 +356,7 @@
   },
   {
     "class": "CopyStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "COPY_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -369,7 +371,7 @@
   },
   {
     "class": "ExportStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "EXPORT_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -388,7 +390,7 @@
   },
   {
     "class": "CopyDatabaseStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "COPY_DATABASE_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -411,7 +413,7 @@
   },
   {
     "class": "LoadStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "LOAD_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -426,7 +428,7 @@
   },
   {
     "class": "UpdateExtensionsStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "UPDATE_EXTENSIONS_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -441,7 +443,7 @@
   },
   {
     "class": "VacuumStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "VACUUM_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -456,7 +458,7 @@
   },
   {
     "class": "InsertStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "INSERT_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -471,7 +473,7 @@
   },
   {
     "class": "UpdateStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "UPDATE_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -486,7 +488,7 @@
   },
   {
     "class": "DeleteStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "DELETE_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -501,7 +503,7 @@
   },
   {
     "class": "MergeIntoStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "MERGE_INTO_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -516,7 +518,7 @@
   },
   {
     "class": "CallStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "CALL_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -531,7 +533,7 @@
   },
   {
     "class": "MultiStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "MULTI_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -546,7 +548,7 @@
   },
   {
     "class": "PassthroughStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "PASSTHROUGH_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -556,7 +558,7 @@
   },
   {
     "class": "SetStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "SET_STATEMENT",
     "class_type": "set_type",
     "serialize_skip": true,
@@ -580,7 +582,7 @@
   },
   {
     "class": "SetVariableStatement",
-    "base": "SetStatement",
+    "cpp_base": "SetStatement",
     "enum": "SET",
     "serialize_skip": true,
     "includes": [
@@ -595,7 +597,7 @@
   },
   {
     "class": "ResetVariableStatement",
-    "base": "SetStatement",
+    "cpp_base": "SetStatement",
     "enum": "RESET",
     "serialize_skip": true,
     "includes": [
@@ -605,7 +607,7 @@
   },
   {
     "class": "ExternalResourceStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "EXTERNAL_RESOURCE_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -636,7 +638,7 @@
   },
   {
     "class": "ExtensionStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "EXTENSION_STATEMENT",
     "serialize_skip": true,
     "includes": [
@@ -655,7 +657,7 @@
   },
   {
     "class": "LogicalPlanStatement",
-    "base": "SQLStatement",
+    "cpp_base": "SQLStatement",
     "enum": "LOGICAL_PLAN_STATEMENT",
     "serialize_skip": true,
     "includes": [

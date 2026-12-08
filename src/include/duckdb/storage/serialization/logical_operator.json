@@ -28,7 +28,7 @@
   },
   {
     "class": "LogicalProjection",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_PROJECTION",
     "members": [
       {
@@ -49,7 +49,7 @@
   },
   {
     "class": "LogicalFilter",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_FILTER",
     "members": [
       {
@@ -66,7 +66,7 @@
   },
   {
     "class": "LogicalAggregate",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_AGGREGATE_AND_GROUP_BY",
     "members": [
       {
@@ -125,7 +125,7 @@
   },
   {
     "class": "LogicalWindow",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_WINDOW",
     "members": [
       {
@@ -152,7 +152,7 @@
   },
   {
     "class": "LogicalUnnest",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_UNNEST",
     "members": [
       {
@@ -172,7 +172,7 @@
   },
   {
     "class": "LogicalLimit",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_LIMIT",
     "members": [
       {
@@ -199,7 +199,7 @@
   },
   {
     "class": "LogicalOrder",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_ORDER_BY",
     "members": [
       {
@@ -220,7 +220,7 @@
   },
   {
     "class": "LogicalTopN",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_TOP_N",
     "members": [
       {
@@ -253,7 +253,7 @@
   },
   {
     "class": "LogicalTopKeyFilter",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_TOP_KEY_FILTER",
     "members": [
       {
@@ -274,7 +274,7 @@
   },
   {
     "class": "LogicalDistinct",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_DISTINCT",
     "members": [
       {
@@ -300,7 +300,7 @@
   },
   {
     "class": "LogicalSample",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_SAMPLE",
     "members": [
       {
@@ -312,7 +312,7 @@
   },
   {
     "class": "LogicalSecureView",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_SECURE_VIEW",
     "members": [
       {
@@ -376,7 +376,7 @@
   },
   {
     "class": "LogicalColumnDataGet",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_CHUNK_GET",
     "members": [
       {
@@ -409,7 +409,7 @@
   },
   {
     "class": "LogicalDelimGet",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_DELIM_GET",
     "members": [
       {
@@ -430,7 +430,7 @@
   },
   {
     "class": "LogicalExpressionGet",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_EXPRESSION_GET",
     "members": [
       {
@@ -457,7 +457,7 @@
   },
   {
     "class": "LogicalDummyScan",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_DUMMY_SCAN",
     "members": [
       {
@@ -472,7 +472,7 @@
   },
   {
     "class": "LogicalEmptyResult",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_EMPTY_RESULT",
     "members": [
       {
@@ -489,7 +489,7 @@
   },
   {
     "class": "LogicalCTERef",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_CTE_REF",
     "members": [
       {
@@ -533,7 +533,7 @@
   },
   {
     "class": "LogicalComparisonJoin",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": [
       "LOGICAL_ASOF_JOIN",
       "LOGICAL_COMPARISON_JOIN",
@@ -601,7 +601,7 @@
   },
   {
     "class": "LogicalAnyJoin",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_ANY_JOIN",
     "members": [
       {
@@ -636,19 +636,19 @@
   },
   {
     "class": "LogicalCrossProduct",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_CROSS_PRODUCT",
     "members": []
   },
   {
     "class": "LogicalPositionalJoin",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_POSITIONAL_JOIN",
     "members": []
   },
   {
     "class": "LogicalSetOperation",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": [
       "LOGICAL_UNION",
       "LOGICAL_EXCEPT",
@@ -699,7 +699,7 @@
   },
   {
     "class": "LogicalRecursiveCTE",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_RECURSIVE_CTE",
     "members": [
       {
@@ -746,7 +746,7 @@
   },
   {
     "class": "LogicalMaterializedCTE",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_MATERIALIZED_CTE",
     "members": [
       {
@@ -774,7 +774,7 @@
   },
   {
     "class": "LogicalInsert",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_INSERT",
     "includes": [
       "duckdb/catalog/catalog_entry/schema_catalog_entry.hpp",
@@ -900,7 +900,7 @@
   },
   {
     "class": "LogicalDelete",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_DELETE",
     "members": [
       {
@@ -937,7 +937,7 @@
   },
   {
     "class": "LogicalUpdate",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_UPDATE",
     "members": [
       {
@@ -995,7 +995,7 @@
   },
   {
     "class": "LogicalMergeInto",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_MERGE_INTO",
     "members": [
       {
@@ -1084,7 +1084,7 @@
   },
   {
     "class": "LogicalCreateTable",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_CREATE_TABLE",
     "members": [
       {
@@ -1101,7 +1101,7 @@
   },
   {
     "class": "LogicalCreate",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": [
       "LOGICAL_CREATE_SEQUENCE",
       "LOGICAL_CREATE_VIEW",
@@ -1125,7 +1125,7 @@
   },
   {
     "class": "LogicalExplain",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_EXPLAIN",
     "members": [
       {
@@ -1161,7 +1161,7 @@
   },
   {
     "class": "LogicalSet",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_SET",
     "members": [
       {
@@ -1188,7 +1188,7 @@
   },
   {
     "class": "LogicalReset",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_RESET",
     "members": [
       {
@@ -1209,7 +1209,7 @@
   },
   {
     "class": "LogicalAlter",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_ALTER",
     "members": [
       {
@@ -1225,7 +1225,7 @@
   },
   {
     "class": "LogicalLoad",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_LOAD",
     "members": [
       {
@@ -1241,7 +1241,7 @@
   },
   {
     "class": "LogicalAttach",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_ATTACH",
     "members": [
       {
@@ -1257,7 +1257,7 @@
   },
   {
     "class": "LogicalTransaction",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_TRANSACTION",
     "members": [
       {
@@ -1273,7 +1273,7 @@
   },
   {
     "class": "LogicalDrop",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_DROP",
     "members": [
       {
@@ -1289,7 +1289,7 @@
   },
   {
     "class": "LogicalDetach",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_DETACH",
     "members": [
       {
@@ -1305,7 +1305,7 @@
   },
   {
     "class": "LogicalConnect",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_CONNECT",
     "members": [
       {
@@ -1321,7 +1321,7 @@
   },
   {
     "class": "LogicalExternalResource",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_EXTERNAL_RESOURCE",
     "includes": [
       "duckdb/planner/operator/logical_external_resource.hpp"
@@ -1339,7 +1339,7 @@
   },
   {
     "class": "LogicalDisconnect",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_DISCONNECT",
     "members": [
       {
@@ -1355,7 +1355,7 @@
   },
   {
     "class": "LogicalPivot",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_PIVOT",
     "members": [
       {
@@ -1372,13 +1372,13 @@
   },
   {
     "class": "LogicalGet",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_GET",
     "custom_implementation": true
   },
   {
     "class": "LogicalCopyDatabase",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_COPY_DATABASE",
     "members": [
       {
@@ -1394,13 +1394,13 @@
   },
   {
     "class": "LogicalCopyToFile",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_COPY_TO_FILE",
     "custom_implementation": true
   },
   {
     "class": "LogicalCreateIndex",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_CREATE_INDEX",
     "members": [
       {
@@ -1430,19 +1430,19 @@
   },
   {
     "class": "LogicalExtensionOperator",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_EXTENSION_OPERATOR",
     "custom_implementation": true
   },
   {
     "class": "LogicalVacuum",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_VACUUM",
     "custom_implementation": true
   },
   {
     "class": "LogicalExport",
-    "base": "LogicalOperator",
+    "serialization_base": "LogicalOperator",
     "enum": "LOGICAL_EXPORT",
     "members": [
       {

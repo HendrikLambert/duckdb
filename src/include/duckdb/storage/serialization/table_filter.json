@@ -15,7 +15,7 @@
   },
   {
     "class": "LegacyIsNullFilter",
-    "base": "TableFilter",
+    "serialization_base": "TableFilter",
     "includes": [
       "duckdb/planner/filter/null_filter.hpp"
     ],
@@ -25,14 +25,14 @@
   },
   {
     "class": "LegacyIsNotNullFilter",
-    "base": "TableFilter",
+    "serialization_base": "TableFilter",
     "enum": "LEGACY_IS_NOT_NULL",
     "members": [
     ]
   },
   {
     "class": "LegacyConstantFilter",
-    "base": "TableFilter",
+    "serialization_base": "TableFilter",
     "includes": [
       "duckdb/planner/filter/constant_filter.hpp"
     ],
@@ -53,7 +53,7 @@
   },
   {
     "class": "LegacyConjunctionOrFilter",
-    "base": "TableFilter",
+    "serialization_base": "TableFilter",
     "includes": [
       "duckdb/planner/filter/conjunction_filter.hpp"
     ],
@@ -68,7 +68,7 @@
   },
   {
     "class": "LegacyConjunctionAndFilter",
-    "base": "TableFilter",
+    "serialization_base": "TableFilter",
     "enum": "LEGACY_CONJUNCTION_AND",
     "members": [
       {
@@ -80,7 +80,7 @@
   },
   {
     "class": "LegacyStructFilter",
-    "base": "TableFilter",
+    "serialization_base": "TableFilter",
     "enum": "LEGACY_STRUCT_EXTRACT",
     "includes": [
       "duckdb/planner/filter/struct_filter.hpp"
@@ -106,7 +106,7 @@
   },
   {
     "class": "LegacyOptionalFilter",
-    "base": "TableFilter",
+    "serialization_base": "TableFilter",
     "enum": "LEGACY_OPTIONAL_FILTER",
     "includes": [
       "duckdb/planner/filter/optional_filter.hpp"
@@ -121,7 +121,7 @@
   },
   {
     "class": "LegacyInFilter",
-    "base": "TableFilter",
+    "serialization_base": "TableFilter",
     "enum": "LEGACY_IN_FILTER",
     "includes": [
       "duckdb/planner/filter/in_filter.hpp"
@@ -137,7 +137,7 @@
   },
   {
     "class": "LegacyDynamicFilter",
-    "base": "TableFilter",
+    "serialization_base": "TableFilter",
     "includes": [
       "duckdb/planner/filter/dynamic_filter.hpp"
     ],
@@ -147,7 +147,7 @@
   },
   {
     "class": "ExpressionFilter",
-    "base": "TableFilter",
+    "serialization_base": "TableFilter",
     "includes": [
       "duckdb/planner/filter/expression_filter.hpp"
     ],

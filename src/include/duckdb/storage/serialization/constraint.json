@@ -15,7 +15,7 @@
   },
   {
     "class": "NotNullConstraint",
-    "base": "Constraint",
+    "serialization_base": "Constraint",
     "enum": "NOT_NULL",
     "members": [
       {
@@ -28,7 +28,7 @@
   },
   {
     "class": "CheckConstraint",
-    "base": "Constraint",
+    "serialization_base": "Constraint",
     "enum": "CHECK",
     "members": [
       {
@@ -41,7 +41,7 @@
   },
   {
     "class": "ForeignKeyConstraint",
-    "base": "Constraint",
+    "serialization_base": "Constraint",
     "enum": "FOREIGN_KEY",
     "members": [
       {
@@ -96,7 +96,7 @@
   },
   {
     "class": "UniqueConstraint",
-    "base": "Constraint",
+    "serialization_base": "Constraint",
     "enum": "UNIQUE",
     "members": [
       {

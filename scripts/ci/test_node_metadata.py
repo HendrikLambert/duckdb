@@ -50,7 +50,8 @@ class NodeMetadataTest(unittest.TestCase):
                 'extension/parquet/include/first.json': [
                     {
                         'class': 'FirstExpression',
-                        'base': 'ParsedExpression',
+                        'serialization_base': 'Unrelated',
+                        'cpp_base': 'ParsedExpression',
                         'custom_implementation': True,
                         'members': [{'name': 'serialized_value', 'type': 'bool', 'serialization_only': True}],
                     },
@@ -200,6 +201,41 @@ class NodeMetadataTest(unittest.TestCase):
         self.assertIn('unique_ptr<ParsedExpression> RuntimeExpression::Copy() const {', copy)
         self.assertIn('\tcopy->bound = bound;', copy)
         self.assertIn('\tcopy->cached = cached;', copy)
+
+    def test_serialization_parent_alias(self):
+        parent = {'class': 'Base', 'class_type': 'kind', 'members': [{'id': 1, 'name': 'kind', 'type': 'Kind'}]}
+        leaf = {'class': 'Leaf', 'enum': 'LEAF', 'members': []}
+        legacy = self.serialize(parent, {**leaf, 'base': 'Base'})
+        split = {**leaf, 'serialization_base': 'Base', 'cpp_base': 'Intermediate'}
+        self.assertEqual(self.serialize(parent, split), legacy)
+        self.assertEqual(self.serialize(parent, {**split, 'base': 'Base'}), legacy)
+
+    def test_select_serializes_an_inherited_field(self):
+        schema = REPO_ROOT / 'src/include/duckdb/storage/serialization/statement.json'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cpp = self.serialize_in(root, *json.loads(schema.read_text()))
+            (group,) = load_metadata(utility_record, root=root, source='schemas', target='.')
+        self.assertIn(
+            'WritePropertyWithDefault<identifier_map_t<idx_t>>(101, "named_param_map", named_param_map);', cpp
+        )
+        self.assertNotIn('SQLStatement::Serialize(serializer)', cpp)
+        nodes = {node['class']: node for node in group['records']}
+        select = nodes['SelectStatement']
+        owners = [
+            node['class']
+            for node in (nodes[select['base']], select)
+            for member in node['members']
+            if member['name'] == 'named_param_map'
+        ]
+        self.assertEqual(owners, ['SQLStatement'])
+
+    def test_conflicting_parent_aliases_before_filtering(self):
+        node = {'class': 'Example', 'base': 'A', 'serialization_base': 'B'}
+        error = 'Example: base and serialization_base disagree'
+        self.serialize({**node, 'serialize_skip': True}, error=error)
+        with self.assertRaisesRegex(ValueError, error):
+            utility_record({**node, 'serialization_only': True})
 
     def test_constructor_cannot_reference_runtime_member(self):
         self.serialize(

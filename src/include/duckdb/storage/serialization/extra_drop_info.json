@@ -15,7 +15,7 @@
   },
   {
     "class": "ExtraDropSecretInfo",
-    "base": "ExtraDropInfo",
+    "serialization_base": "ExtraDropInfo",
     "enum": "SECRET_INFO",
     "members": [
       {
@@ -32,7 +32,7 @@
   },
   {
     "class": "ExtraDropTriggerInfo",
-    "base": "ExtraDropInfo",
+    "serialization_base": "ExtraDropInfo",
     "enum": "TRIGGER_INFO",
     "includes": [
       "duckdb/parser/tableref.hpp"

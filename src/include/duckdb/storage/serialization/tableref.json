@@ -44,7 +44,7 @@
   },
   {
     "class": "BaseTableRef",
-    "base": "TableRef",
+    "serialization_base": "TableRef",
     "enum": "BASE_TABLE",
     "members": [
       {
@@ -105,7 +105,7 @@
   },
   {
     "class": "JoinRef",
-    "base": "TableRef",
+    "serialization_base": "TableRef",
     "enum": "JOIN",
     "members": [
       {
@@ -188,7 +188,7 @@
   },
   {
     "class": "SubqueryRef",
-    "base": "TableRef",
+    "serialization_base": "TableRef",
     "enum": "SUBQUERY",
     "members": [
       {
@@ -212,7 +212,7 @@
   },
   {
     "class": "MatchRecognizeRef",
-    "base": "TableRef",
+    "serialization_base": "TableRef",
     "enum": "MATCH_RECOGNIZE",
     "members": [
       {
@@ -234,7 +234,7 @@
   },
   {
     "class": "TableFunctionRef",
-    "base": "TableRef",
+    "serialization_base": "TableRef",
     "enum": "TABLE_FUNCTION",
     "members": [
       {
@@ -268,13 +268,13 @@
   },
   {
     "class": "EmptyTableRef",
-    "base": "TableRef",
+    "serialization_base": "TableRef",
     "enum": "EMPTY_FROM",
     "members": []
   },
   {
     "class": "ExpressionListRef",
-    "base": "TableRef",
+    "serialization_base": "TableRef",
     "enum": "EXPRESSION_LIST",
     "members": [
       {
@@ -296,7 +296,7 @@
   },
   {
     "class": "ColumnDataRef",
-    "base": "TableRef",
+    "serialization_base": "TableRef",
     "enum": "COLUMN_DATA",
     "finalize_deserialization": [
       "if (!result->collection) {",
@@ -322,7 +322,7 @@
   },
   {
     "class": "PivotRef",
-    "base": "TableRef",
+    "serialization_base": "TableRef",
     "enum": "PIVOT",
     "members": [
       {
@@ -379,7 +379,7 @@
   },
   {
     "class": "ShowRef",
-    "base": "TableRef",
+    "serialization_base": "TableRef",
     "enum": "SHOW_REF",
     "members": [
       {
