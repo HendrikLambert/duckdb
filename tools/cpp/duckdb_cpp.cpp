@@ -49,6 +49,10 @@ struct HandleTraits<Context> {
 	using handle = duckdb_v2_context_handle;
 };
 template <>
+struct HandleTraits<HTTPSession> {
+	using handle = duckdb_v2_http_session_handle;
+};
+template <>
 struct HandleTraits<Factory> {
 	using handle = duckdb_v2_factory_handle;
 };
@@ -7616,6 +7620,32 @@ auto LogSink::Entry::GetThreadId() const -> std::optional<idx_t> {
 
 void *LogSink::FlushInput::GetUserDataInternal() const {
 	return RequireLogSinkUserData(*static_cast<const LogSinkInfo *>(user_data));
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// HTTP Session
+//----------------------------------------------------------------------------------------------------------------------
+
+auto Context::CreateHTTPSession(std::string_view scope_path) const -> HTTPSession {
+	duckdb_v2_http_session_handle session = nullptr;
+	CheckedAPICall(duckdb_v2_http_session_create_from_context, handle(), scope_path.data(), scope_path.size(),
+	               &session);
+	return detail::HandleFactory::Make<HTTPSession>(session);
+}
+
+auto Connection::CreateHTTPSession(std::string_view scope_path) const -> HTTPSession {
+	duckdb_v2_http_session_handle session = nullptr;
+	CheckedAPICall(duckdb_v2_http_session_create_from_connection, handle(), scope_path.data(), scope_path.size(),
+	               &session);
+	return detail::HandleFactory::Make<HTTPSession>(session);
+}
+
+HTTPSession::HTTPSession(void *impl) : detail::Handle<HTTPSession>(impl) {
+}
+
+HTTPSession::~HTTPSession() {
+	auto _h = handle();
+	duckdb_v2_http_session_destroy(&_h);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

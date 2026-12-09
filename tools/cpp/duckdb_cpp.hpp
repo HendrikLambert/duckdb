@@ -117,6 +117,7 @@ class TableDescription;
 class ColumnDescription;
 class QueryMetrics;
 class QueryMetricsNode;
+class HTTPSession;
 class FileSystem;
 class FileHandle;
 class FileMetadataView;
@@ -613,6 +614,10 @@ public:
 	/// The file system this context reads and writes through. Borrowed, and valid only while the context is.
 	auto GetFileSystem() const -> FileSystem;
 
+	/// Snapshots HTTP settings and provider-resolved secrets for a scope path, not a destination URL. Unstable API.
+	/// The path is copied. The session can outlive this callback, but must be destroyed before its Instance.
+	auto CreateHTTPSession(std::string_view scope_path) const -> HTTPSession;
+
 	/// The factory values, types and data chunks are created through in this context.
 	auto GetFactory() -> Factory & {
 		return factory;
@@ -1080,6 +1085,11 @@ public:
 	/// The file system this connection reads and writes through, with its settings and secrets. Borrowed, and valid
 	/// only while the connection is.
 	auto GetFileSystem() const -> FileSystem;
+
+	/// Snapshots HTTP settings and provider-resolved secrets for a scope path, not a destination URL. Unstable API.
+	/// The path is copied. The session can outlive this connection, but must be destroyed before its Instance.
+	/// Uses this connection's transaction or a temporary one. From a callback, use Context::CreateHTTPSession instead.
+	auto CreateHTTPSession(std::string_view scope_path) const -> HTTPSession;
 
 	/// Writes a message to DuckDB's log, readable through `SELECT * FROM duckdb_logs`.
 	/// Whether the entry is recorded is up to the database's log configuration; a message it filters out is dropped
@@ -7448,6 +7458,25 @@ public:
 
 		void *GetUserDataInternal() const;
 	};
+};
+
+//----------------------------------------------------------------------------------------------------------------------
+// HTTP Session
+//----------------------------------------------------------------------------------------------------------------------
+
+/// Owned HTTP configuration, created through `Context::CreateHTTPSession` or `Connection::CreateHTTPSession`.
+/// Not a connection. Unstable API.
+/// May outlive its creating callback or connection and be used from other threads, but must not outlive its Instance.
+class HTTPSession final : public detail::Handle<HTTPSession> {
+	friend detail::HandleFactory;
+
+public:
+	~HTTPSession() override;
+	HTTPSession(HTTPSession &&) noexcept = default;
+	HTTPSession &operator=(HTTPSession &&) noexcept = default;
+
+private:
+	explicit HTTPSession(void *impl);
 };
 
 //----------------------------------------------------------------------------------------------------------------------
