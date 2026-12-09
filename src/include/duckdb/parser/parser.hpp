@@ -22,6 +22,8 @@ namespace duckdb {
 class ClientContext;
 struct CompiledGrammar;
 struct MatcherToken;
+struct PEGRedactionResult;
+class PEGRedactionCollector;
 class TokenIterator;
 struct UnicodeSpace {
 	UnicodeSpace(idx_t pos, idx_t bytes) : pos(pos), bytes(bytes) {
@@ -56,6 +58,8 @@ public:
 	//! successful, the parsed statements will be stored in the statements
 	//! variable.
 	void ParseQuery(const string &query);
+	//! Standalone built-in parser probe, returns masked original bytes separately from the parsed statements.
+	PEGRedactionResult ParseQueryWithRedactionProbe(const string &query);
 
 	//! Parse a single TopLevelStatement from the already-tokenized `query`. On success advances
 	//! `token_iterator` past the consumed tokens and returns the SQLStatement. Returns nullptr at
@@ -111,6 +115,9 @@ private:
 	//! `ExtensionStatement` and advances `token_iterator` past the tokens the extension claimed, or
 	//! nullptr if no extension claims the segment.
 	unique_ptr<SQLStatement> TryParseExtensionStatement(TokenIterator &token_iterator, const string &query);
+	void ParseQueryInternal(const string &query, optional_ptr<PEGRedactionCollector> probe);
+	unique_ptr<SQLStatement> ParseTopLevelStatementInternal(TokenIterator &token_iterator, const string &query,
+	                                                        optional_ptr<PEGRedactionCollector> probe);
 	CompiledGrammar &GetGrammar();
 
 	ParserOptions options;

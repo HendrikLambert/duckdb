@@ -20,6 +20,7 @@ add_library_unity(
   peg_parser.cpp
   parsed_grammar.cpp
   peg_rule_id.cpp
+  peg_redaction_probe.cpp
   passthrough_dialect.cpp
   sql_formatter.cpp
   syntax_error.cpp)

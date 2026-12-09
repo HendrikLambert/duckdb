@@ -1,5 +1,6 @@
 #include "duckdb/parser/peg/transformer/peg_transformer.hpp"
 #include "duckdb/parser/peg/compiled_grammar.hpp"
+#include "duckdb/parser/peg/peg_redaction_probe.hpp"
 #include "duckdb/parser/expression/star_expression.hpp"
 #include "duckdb/common/enums/trigger_type.hpp"
 #include "duckdb/common/query_location.hpp"
@@ -50,10 +51,10 @@ static unique_ptr<SQLStatement> ExtractAndTransformStatement(PEGTransformer &tra
 	return stmt;
 }
 
-unique_ptr<SQLStatement> PEGTransformerFactory::TransformTopLevelStatement(TokenIterator &token_iterator,
-                                                                           ParserOptions &options,
-                                                                           const CompiledGrammar &grammar,
-                                                                           optional_idx &failure_index) try {
+unique_ptr<SQLStatement>
+PEGTransformerFactory::TransformTopLevelStatement(TokenIterator &token_iterator, ParserOptions &options,
+                                                  const CompiledGrammar &grammar, optional_idx &failure_index,
+                                                  optional_ptr<PEGRedactionCollector> probe) try {
 	if (!token_iterator.Current()) {
 		return nullptr;
 	}
@@ -62,7 +63,8 @@ unique_ptr<SQLStatement> PEGTransformerFactory::TransformTopLevelStatement(Token
 	// limit instead of letting a complex statement grow the process unchecked.
 	auto &allocator = options.context ? BufferAllocator::Get(*options.context) : Allocator::DefaultAllocator();
 	ParseResultAllocator parse_result_allocator(allocator);
-	idx_t max_token_index = token_iterator.Position();
+	const auto first_token = token_iterator.Position();
+	idx_t max_token_index = first_token;
 	auto match_result = MatcherResult::Failure();
 	{
 		// Match processes and packrat entries are no longer needed once the parse result is built.
@@ -114,6 +116,10 @@ unique_ptr<SQLStatement> PEGTransformerFactory::TransformTopLevelStatement(Token
 	ArenaAllocator transformer_allocator(allocator, PARSER_ARENA_INITIAL_CAPACITY);
 	PEGTransformer transformer(transformer_allocator, token_iterator, options, grammar);
 
+	if (probe) {
+		probe->Collect(stmt_opt.GetResult(), token_iterator.GetToken(first_token).offset,
+		               terminator_offset.IsValid() ? terminator_offset.GetIndex() : token_iterator.EndOffset());
+	}
 	return ExtractAndTransformStatement(transformer, token_iterator, stmt_opt.GetResult(), terminator_offset);
 } catch (const OutOfMemoryException &ex) {
 	if (!options.context) {

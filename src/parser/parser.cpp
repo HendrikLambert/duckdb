@@ -1,5 +1,6 @@
 #include "duckdb/parser/parser.hpp"
 #include "duckdb/parser/peg/compiled_grammar.hpp"
+#include "duckdb/parser/peg/peg_redaction_probe.hpp"
 #include "duckdb/parser/peg/keyword_helper/duckdb_keyword_helper.hpp"
 
 #include "duckdb/main/extension_callback_manager.hpp"
@@ -249,8 +250,36 @@ string Parser::NormalizeSQLString(const string &query) {
 	return query;
 }
 
-void Parser::ParseQuery(const string &query_p) {
+void Parser::ParseQuery(const string &query) {
+	ParseQueryInternal(query, nullptr);
+}
+
+PEGRedactionResult Parser::ParseQueryWithRedactionProbe(const string &query) {
+	if (options.context || options.extensions || options.match_only ||
+	    options.parser_override_setting != AllowParserOverride::DEFAULT_OVERRIDE ||
+	    options.compiled_grammar != CompiledGrammar::DefaultGrammar()) {
+		return PEGRedactionCollector::Fallback(PEGRedactionStatus::UNSUPPORTED_PARSER);
+	}
+	if (query.size() >= QueryLocation::INVALID_OFFSET || query.find('\0') != string::npos) {
+		return PEGRedactionCollector::Fallback(PEGRedactionStatus::UNCERTAIN_RANGE);
+	}
+	PEGRedactionCollector probe;
+	Parser working(options);
+	try {
+		working.ParseQueryInternal(query, probe);
+	} catch (const std::exception &) {
+		return PEGRedactionCollector::Fallback(PEGRedactionStatus::PARSE_FAILED);
+	}
+	auto result = probe.Mask(query);
+	statements = std::move(working.statements);
+	return result;
+}
+
+void Parser::ParseQueryInternal(const string &query_p, optional_ptr<PEGRedactionCollector> probe) {
 	const string query = NormalizeSQLString(query_p);
+	if (probe && query.size() != query_p.size()) {
+		throw InternalException("Probe requires byte-aligned input");
+	}
 	if (options.extensions) {
 		bool has_strict_extension_error = false;
 		ErrorData last_strict_extension_error;
@@ -291,7 +320,7 @@ void Parser::ParseQuery(const string &query_p) {
 	// first token belong to it; the last statement runs to the end of the input.
 	idx_t stmt_start = 0;
 	while (token_iterator.Current()) {
-		auto stmt = ParseTopLevelStatement(token_iterator, query);
+		auto stmt = ParseTopLevelStatementInternal(token_iterator, query, probe);
 		auto stmt_end = token_iterator.ConsumedEndOffset();
 		if (stmt) {
 			stmt->stmt_location = QueryLocation(stmt_start, stmt_end - stmt_start);
@@ -358,6 +387,11 @@ unique_ptr<SQLStatement> Parser::TryParseExtensionStatement(TokenIterator &token
 }
 
 unique_ptr<SQLStatement> Parser::ParseTopLevelStatement(TokenIterator &token_iterator, const string &query) {
+	return ParseTopLevelStatementInternal(token_iterator, query, nullptr);
+}
+
+unique_ptr<SQLStatement> Parser::ParseTopLevelStatementInternal(TokenIterator &token_iterator, const string &query,
+                                                                optional_ptr<PEGRedactionCollector> probe) {
 	if (!token_iterator.Current()) {
 		return nullptr;
 	}
@@ -366,8 +400,8 @@ unique_ptr<SQLStatement> Parser::ParseTopLevelStatement(TokenIterator &token_ite
 	optional_idx failure_index;
 	unique_ptr<SQLStatement> stmt;
 	try {
-		stmt =
-		    PEGTransformerFactory::TransformTopLevelStatement(token_iterator, options, compiled_grammar, failure_index);
+		stmt = PEGTransformerFactory::TransformTopLevelStatement(token_iterator, options, compiled_grammar,
+		                                                         failure_index, probe);
 	} catch (ParserException &) {
 		// the statement matched but could not be transformed - an extension may still claim it
 		token_iterator.SetPosition(statement_start);
@@ -379,6 +413,10 @@ unique_ptr<SQLStatement> Parser::ParseTopLevelStatement(TokenIterator &token_ite
 	}
 	if (!failure_index.IsValid()) {
 		return stmt;
+	}
+	if (probe) {
+		// The standalone probe discards the entire input, it doesn't need a diagnostic reparse.
+		throw ParserException("Probe input did not match the built-in grammar");
 	}
 	auto ext_stmt = TryParseExtensionStatement(token_iterator, query);
 	if (ext_stmt) {

@@ -77,6 +77,7 @@ struct MatcherToken;
 struct GroupingExpressionMap;
 class Matcher;
 class TokenIterator;
+class PEGRedactionCollector;
 
 enum class GroupByExpressionInfoType : uint8_t { EXPRESSION, EMPTY, CUBE, ROLLUP, GROUPING_SETS };
 
@@ -750,7 +751,8 @@ public:
 	//! one, since composing the message re-parses the statement several times.
 	static unique_ptr<SQLStatement> TransformTopLevelStatement(TokenIterator &token_iterator, ParserOptions &options,
 	                                                           const CompiledGrammar &grammar,
-	                                                           optional_idx &failure_index);
+	                                                           optional_idx &failure_index,
+	                                                           optional_ptr<PEGRedactionCollector> probe = nullptr);
 	static ParseResult &ExtractResultFromParens(ParseResult &parse_result);
 	static vector<reference<ParseResult>> ExtractParseResultsFromList(ParseResult &parse_result);
 	static bool ExpressionIsEmptyStar(const ParsedExpression &expr);

@@ -138,6 +138,13 @@ public:
 		}
 		return reinterpret_cast<TARGET &>(*this);
 	}
+	template <class TARGET>
+	const TARGET &Cast() const {
+		if (TARGET::TYPE != ParseResultType::INVALID && type != TARGET::TYPE) {
+			ThrowCastError(TARGET::TYPE);
+		}
+		return static_cast<const TARGET &>(*this);
+	}
 	DUCKDB_API void ThrowCastError(ParseResultType target) const;
 
 	optional_ptr<const CompiledGrammarRule> rule;
@@ -400,6 +407,10 @@ struct OptionalParseResult : ParseResult {
 		return optional_result != nullptr;
 	}
 
+	optional_ptr<const ParseResult> GetOptionalResult() const {
+		return optional_result.get();
+	}
+
 	ParseResult &GetResultUnsafe() {
 		D_ASSERT(optional_result);
 		return *optional_result;
@@ -439,6 +450,9 @@ public:
 	}
 
 	ParseResult &GetResult() {
+		return result;
+	}
+	const ParseResult &GetResult() const {
 		return result;
 	}
 
