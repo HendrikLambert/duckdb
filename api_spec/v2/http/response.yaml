@@ -6,10 +6,10 @@ module: http response
 functions:
   http_response_get_status:
     lifecycle:
-      - [ "unstable", "v2.1.0", "2026-11-24" ]
+      - ["unstable", "v2.1.0", "2026-11-24"]
     description: |
-      Reads the numeric HTTP status code. HTTP error statuses such as `404` and `500` are returned in `*status`,
-      not as errors from this call.
+      Reads the numeric HTTP status code. HTTP error statuses such as `404` and `500` are returned in `*status`, not as
+      errors from this call.
     role: getter
     belongs_to: http_response
     parameters:
@@ -30,10 +30,10 @@ functions:
 
   http_response_get_headers:
     lifecycle:
-      - [ "unstable", "v2.1.0", "2026-11-24" ]
+      - ["unstable", "v2.1.0", "2026-11-24"]
     description: |
-      Borrows the response headers, including repeated field lines. They are mutable if the response handle is
-      mutable, and const otherwise.
+      Borrows the response headers, including repeated field lines. They are mutable if the response handle is mutable,
+      and const otherwise.
     role: getter
     belongs_to: http_response
     parameters:
@@ -54,10 +54,10 @@ functions:
 
   http_response_get_body:
     lifecycle:
-      - [ "unstable", "v2.1.0", "2026-11-24" ]
+      - ["unstable", "v2.1.0", "2026-11-24"]
     description: |
-      Borrows the response body as const bytes. The bytes remain valid until the body is replaced or the response
-      handle is no longer valid. An empty buffered body has size zero and its data pointer may be NULL.
+      Borrows the response body as const bytes. The bytes remain valid until the body is replaced or the response handle
+      is no longer valid. An empty buffered body has size zero and its data pointer may be NULL.
 
       Returns `ERROR_INPUT_INVALID` when no buffered body is available: on the response borrowed by
       `[[http_on_response_start]]`, or when a content callback was set or delivery stopped at the headers. This also
@@ -88,10 +88,10 @@ functions:
 
   http_response_destroy:
     lifecycle:
-      - [ "unstable", "v2.1.0", "2026-11-24" ]
+      - ["unstable", "v2.1.0", "2026-11-24"]
     description: |
-      Destroys an owned response and sets the handle to NULL. Its borrowed headers, header names and values, and
-      body bytes are no longer valid. Passing a null pointer or null handle is a no-op.
+      Destroys an owned response and sets the handle to NULL. Its borrowed headers, header names and values, and body
+      bytes are no longer valid. Passing a null pointer or null handle is a no-op.
 
       Returns `ERROR_INPUT_INVALID` if the response is borrowed. The borrowed handle is left unchanged.
     role: destructor

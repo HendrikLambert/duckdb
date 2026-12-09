@@ -32,8 +32,8 @@ enums:
 callbacks:
   http_on_retry:
     description: |
-      Called after the attempt's response body has been received or its transfer has failed, before retry admission.
-      It runs for completed responses of every status and for transport failures, even when no retries remain.
+      Called after the attempt's response body has been received or its transfer has failed, before retry admission. It
+      runs for completed responses of every status and for transport failures, even when no retries remain.
 
       Use `[[http_retry_info_set_action]]` to select the retry action. The callback must not send another request with
       the same budget.
@@ -61,7 +61,7 @@ callbacks:
 functions:
   http_retry_info_get_request:
     lifecycle:
-      - [ "unstable", "v2.1.0", "2026-12-07" ]
+      - ["unstable", "v2.1.0", "2026-12-07"]
     description: |
       Borrows the const request for the current attempt. It cannot be modified, replaced, resent or destroyed, and its
       session cannot be changed. Request reconstruction and session refresh happen outside the active send.
@@ -85,7 +85,7 @@ functions:
 
   http_retry_info_get_response:
     lifecycle:
-      - [ "unstable", "v2.1.0", "2026-12-07" ]
+      - ["unstable", "v2.1.0", "2026-12-07"]
     description: |
       Borrows the const completed response. Sets `*response` to NULL for a transport failure, even if response headers
       were delivered earlier. A NULL response is not an error from this call.
@@ -113,7 +113,7 @@ functions:
 
   http_retry_info_get_request_error:
     lifecycle:
-      - [ "unstable", "v2.1.0", "2026-12-07" ]
+      - ["unstable", "v2.1.0", "2026-12-07"]
     description: |
       Borrows the const transport error. Sets `*request_error` to NULL for a completed response, regardless of its HTTP
       status. A NULL request error is not an error from this call. Do not modify or destroy the borrowed error.
@@ -138,11 +138,11 @@ functions:
 
   http_retry_info_set_action:
     lifecycle:
-      - [ "unstable", "v2.1.0", "2026-12-07" ]
+      - ["unstable", "v2.1.0", "2026-12-07"]
     description: |
       Selects the retry action to apply after the current callback returns. Each callback starts with
-      `HTTP_RETRY_ACTION_DEFAULT`, which remains selected if this function is not called. Calling it again replaces
-      the previous selection. An invalid action returns `ERROR_INPUT_INVALID` and leaves the selection unchanged.
+      `HTTP_RETRY_ACTION_DEFAULT`, which remains selected if this function is not called. Calling it again replaces the
+      previous selection. An invalid action returns `ERROR_INPUT_INVALID` and leaves the selection unchanged.
     role: setter
     belongs_to: http_retry_info
     parameters:

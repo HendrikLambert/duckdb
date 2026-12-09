@@ -6,10 +6,10 @@ module: http headers
 functions:
   http_headers_set:
     lifecycle:
-      - [ "unstable", "v2.1.0", "2026-11-17" ]
+      - ["unstable", "v2.1.0", "2026-11-17"]
     description: |
-      Sets a single field line for the given name, replacing all previous values for that name. If the name is
-      absent, it is added. The name and value are copied.
+      Sets a single field line for the given name, replacing all previous values for that name. If the name is absent,
+      it is added. The name and value are copied.
 
       Returns `ERROR_INPUT_INVALID` if the headers are const. On success, pointers previously borrowed with
       `[[http_headers_get]]` or `[[http_headers_get_at]]` are no longer valid.
@@ -44,7 +44,7 @@ functions:
 
   http_headers_append:
     lifecycle:
-      - [ "unstable", "v2.1.0", "2026-11-24" ]
+      - ["unstable", "v2.1.0", "2026-11-24"]
     description: |
       Adds a field line with the given name and value. If the name is already present, the new value follows its
       existing values without replacing or combining them. The name and value are copied.
@@ -82,12 +82,12 @@ functions:
 
   http_headers_remove_all:
     lifecycle:
-      - [ "unstable", "v2.1.0", "2026-12-04" ]
+      - ["unstable", "v2.1.0", "2026-12-04"]
     description: |
       Removes all field lines with the given name. If the name is absent, this is a no-op.
 
-      Returns `ERROR_INPUT_INVALID` if the headers are const. If any field lines are removed, pointers
-      previously borrowed with `[[http_headers_get]]` or `[[http_headers_get_at]]` are no longer valid.
+      Returns `ERROR_INPUT_INVALID` if the headers are const. If any field lines are removed, pointers previously
+      borrowed with `[[http_headers_get]]` or `[[http_headers_get_at]]` are no longer valid.
     parameters:
       headers:
         type: http_headers
@@ -110,12 +110,12 @@ functions:
 
   http_headers_get:
     lifecycle:
-      - [ "unstable", "v2.1.0", "2026-11-17" ]
+      - ["unstable", "v2.1.0", "2026-11-17"]
     description: |
       Borrows the first value for the given name. Use `[[http_headers_get_at]]` to read subsequent field lines.
 
-      A header that is not present is not an error: `*value` is set to NULL and `*value_length` to 0. A header that
-      is present with an empty value gives a pointer that is not NULL and a length of 0.
+      A header that is not present is not an error: `*value` is set to NULL and `*value_length` to 0. A header that is
+      present with an empty value gives a pointer that is not NULL and a length of 0.
 
       The value stays valid until the headers change or the borrowed headers handle is no longer valid.
     role: getter
@@ -153,7 +153,7 @@ functions:
 
   http_headers_get_count:
     lifecycle:
-      - [ "unstable", "v2.1.0", "2026-11-17" ]
+      - ["unstable", "v2.1.0", "2026-11-17"]
     description: |
       Counts field lines, not distinct names. Each line can be read with `[[http_headers_get_at]]`.
     role: getter
@@ -176,7 +176,7 @@ functions:
 
   http_headers_get_at:
     lifecycle:
-      - [ "unstable", "v2.1.0", "2026-11-17" ]
+      - ["unstable", "v2.1.0", "2026-11-17"]
     description: |
       Borrows the name and value of the field line at `index`. An out-of-range index is rejected with
       `ERROR_INPUT_OUT_OF_RANGE`.
