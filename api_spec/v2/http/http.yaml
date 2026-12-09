@@ -14,9 +14,6 @@ module: http
 # a session was created may be error prone. This needs the file system provider API. Until then the URL is what is
 # checked.
 #
-# FIXME: DECIDE: do we want requests to be able to outlive the session? Currently, a request must be destroyed
-# before its session is. See `[[http_session_destroy]]`.
-#
 # FIXME: Define admission and backoff for caller-driven resends sharing a budget, including corrected requests.
 #
 # FIXME: Define how callers invalidate suspect connections, including when no retry can be admitted.
@@ -93,6 +90,8 @@ handles:
 
       A request is what is sent: a method, a URL, headers and, for `PUT` and `POST`, a body. It is sent with the
       configuration of the session it was created from.
+
+      The request borrows its session and must be destroyed before the session.
 
       A request must be used from one thread at a time. Its callbacks are optional and remain set across sends until
       replaced or cleared. The caller owns their user data and must keep it valid while registered.
