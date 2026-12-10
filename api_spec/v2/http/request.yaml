@@ -70,7 +70,7 @@ functions:
       Creates a request for a URL.
 
       The request starts out with the method and the URL only. Add headers through `[[http_request_get_headers]]` and,
-      for `PUT` and `POST`, a body with `[[http_request_set_body]]`.
+      for `PUT`, `POST` and `PATCH`, a body with `[[http_request_set_body]]`.
 
       The URL is the destination, and must be a complete `http://` or `https://` URL. A URL without a path is sent to
       `/`. Whether the URL may be accessed at all is checked when the request is sent, not during create.
@@ -169,13 +169,13 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-11-17"]
     description: |
-      Sets the body of a `PUT` or `POST` request.
+      Sets the body of a `PUT`, `POST` or `PATCH` request.
 
       The bytes are borrowed, not copied. They must stay valid and unchanged until the request is destroyed or another
       body is set, since a request that is retried sends them again.
 
       The body is binary: it is sent as given, and its length is `size`, whatever the bytes are. Setting a body again
-      replaces the previous one. A `PUT` or `POST` request without a body is sent with an empty one.
+      replaces the previous one. A `PUT`, `POST` or `PATCH` request without a body is sent with an empty one.
 
       Setting a body on a request of another method is an error.
     parameters:
