@@ -53,6 +53,10 @@ struct HandleTraits<HTTPSession> {
 	using handle = duckdb_v2_http_session_handle;
 };
 template <>
+struct HandleTraits<HTTPRequest> {
+	using handle = duckdb_v2_http_request_handle;
+};
+template <>
 struct HandleTraits<Factory> {
 	using handle = duckdb_v2_factory_handle;
 };
@@ -7623,7 +7627,7 @@ void *LogSink::FlushInput::GetUserDataInternal() const {
 }
 
 //----------------------------------------------------------------------------------------------------------------------
-// HTTP Session
+// HTTP
 //----------------------------------------------------------------------------------------------------------------------
 
 auto Context::CreateHTTPSession(std::string_view scope_path) const -> HTTPSession {
@@ -7646,6 +7650,43 @@ HTTPSession::HTTPSession(void *impl) : detail::Handle<HTTPSession>(impl) {
 HTTPSession::~HTTPSession() {
 	auto _h = handle();
 	duckdb_v2_http_session_destroy(&_h);
+}
+
+static_assert(static_cast<uint8_t>(HTTPMethod::INVALID) == DUCKDB_V2_HTTP_METHOD_INVALID,
+              "HTTPMethod must mirror DUCKDB_V2_HTTP_METHOD");
+static_assert(static_cast<uint8_t>(HTTPMethod::GET_REQUEST) == DUCKDB_V2_HTTP_METHOD_GET,
+              "HTTPMethod must mirror DUCKDB_V2_HTTP_METHOD");
+static_assert(static_cast<uint8_t>(HTTPMethod::PUT_REQUEST) == DUCKDB_V2_HTTP_METHOD_PUT,
+              "HTTPMethod must mirror DUCKDB_V2_HTTP_METHOD");
+static_assert(static_cast<uint8_t>(HTTPMethod::HEAD_REQUEST) == DUCKDB_V2_HTTP_METHOD_HEAD,
+              "HTTPMethod must mirror DUCKDB_V2_HTTP_METHOD");
+static_assert(static_cast<uint8_t>(HTTPMethod::DELETE_REQUEST) == DUCKDB_V2_HTTP_METHOD_DELETE,
+              "HTTPMethod must mirror DUCKDB_V2_HTTP_METHOD");
+static_assert(static_cast<uint8_t>(HTTPMethod::POST_REQUEST) == DUCKDB_V2_HTTP_METHOD_POST,
+              "HTTPMethod must mirror DUCKDB_V2_HTTP_METHOD");
+static_assert(static_cast<uint8_t>(HTTPMethod::OPTIONS_REQUEST) == DUCKDB_V2_HTTP_METHOD_OPTIONS,
+              "HTTPMethod must mirror DUCKDB_V2_HTTP_METHOD");
+static_assert(static_cast<uint8_t>(HTTPMethod::PATCH_REQUEST) == DUCKDB_V2_HTTP_METHOD_PATCH,
+              "HTTPMethod must mirror DUCKDB_V2_HTTP_METHOD");
+
+auto HTTPSession::CreateRequest(HTTPMethod method, std::string_view url) const -> HTTPRequest {
+	duckdb_v2_http_request_handle request = nullptr;
+	CheckedAPICall(duckdb_v2_http_request_create, handle(), static_cast<DUCKDB_V2_HTTP_METHOD>(method), url.data(),
+	               url.size(), &request);
+	return detail::HandleFactory::Make<HTTPRequest>(request);
+}
+
+HTTPRequest::HTTPRequest(void *impl) : detail::Handle<HTTPRequest>(impl) {
+}
+
+HTTPRequest::~HTTPRequest() {
+	auto _h = handle();
+	duckdb_v2_http_request_destroy(&_h);
+}
+
+auto HTTPRequest::SetBody(const void *data, idx_t size) & -> HTTPRequest & {
+	CheckedAPICall(duckdb_v2_http_request_set_body, handle(), data, size);
+	return *this;
 }
 
 //----------------------------------------------------------------------------------------------------------------------

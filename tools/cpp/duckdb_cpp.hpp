@@ -118,6 +118,7 @@ class ColumnDescription;
 class QueryMetrics;
 class QueryMetricsNode;
 class HTTPSession;
+class HTTPRequest;
 class FileSystem;
 class FileHandle;
 class FileMetadataView;
@@ -7461,8 +7462,20 @@ public:
 };
 
 //----------------------------------------------------------------------------------------------------------------------
-// HTTP Session
+// HTTP
 //----------------------------------------------------------------------------------------------------------------------
+
+/// The method chosen when creating an HTTP request. Unstable API.
+enum class HTTPMethod : uint8_t {
+	INVALID = 0,
+	GET_REQUEST = 1,
+	PUT_REQUEST = 2,
+	HEAD_REQUEST = 3,
+	DELETE_REQUEST = 4,
+	POST_REQUEST = 5,
+	OPTIONS_REQUEST = 6,
+	PATCH_REQUEST = 7,
+};
 
 /// Owned HTTP configuration, created through `Context::CreateHTTPSession` or `Connection::CreateHTTPSession`.
 /// Not a connection. Unstable API.
@@ -7475,8 +7488,28 @@ public:
 	HTTPSession(HTTPSession &&) noexcept = default;
 	HTTPSession &operator=(HTTPSession &&) noexcept = default;
 
+	/// Creates a request with a copied URL. Destroy the request before this session.
+	auto CreateRequest(HTTPMethod method, std::string_view url) const -> HTTPRequest;
+
 private:
 	explicit HTTPSession(void *impl);
+};
+
+/// Owned HTTP request. Must be destroyed before the session it borrows. Unstable API.
+class HTTPRequest final : public detail::Handle<HTTPRequest> {
+	friend detail::HandleFactory;
+
+public:
+	~HTTPRequest() override;
+	HTTPRequest(HTTPRequest &&) noexcept = default;
+	HTTPRequest &operator=(HTTPRequest &&) noexcept = default;
+
+	/// Borrows a PUT, POST or PATCH body. Keep bytes valid and unchanged until replacement or request destruction.
+	/// Null data requires size zero.
+	auto SetBody(const void *data, idx_t size) & -> HTTPRequest &;
+
+private:
+	explicit HTTPRequest(void *impl);
 };
 
 //----------------------------------------------------------------------------------------------------------------------

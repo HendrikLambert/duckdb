@@ -36,4 +36,14 @@ TEST_CASE("C++ API: HTTP sessions outlive their context and connection", "[cpp_a
 	REQUIRE(sessions.size() == 2);
 	REQUIRE(sessions[0]);
 	REQUIRE(sessions[1]);
+
+	const uint8_t body[] = {'a', 0, 0xff};
+	auto get = sessions[0].CreateRequest(HTTPMethod::GET_REQUEST, "http://example.com");
+	auto post = sessions[1].CreateRequest(HTTPMethod::POST_REQUEST, "https://example.com");
+	auto patch = sessions[1].CreateRequest(HTTPMethod::PATCH_REQUEST, "https://example.com");
+	REQUIRE(get);
+	REQUIRE(post);
+	REQUIRE(patch);
+	REQUIRE(&post.SetBody(body, sizeof(body)).SetBody(nullptr, 0) == &post);
+	REQUIRE(&patch.SetBody(body, sizeof(body)).SetBody(nullptr, 0) == &patch);
 }

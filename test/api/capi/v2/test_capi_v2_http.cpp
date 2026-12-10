@@ -196,4 +196,71 @@ TEST_CASE("V2 HTTP session: connection creation preserves transactions", "[capi_
 	REQUIRE(RunSql(fx.conn, "ROLLBACK") == DUCKDB_V2_ERROR_NONE);
 }
 
+TEST_CASE("V2 HTTP request: methods, body and lifetime", "[capi_v2][http_request]") {
+	auto method = GENERATE(DUCKDB_V2_HTTP_METHOD_GET, DUCKDB_V2_HTTP_METHOD_PUT, DUCKDB_V2_HTTP_METHOD_HEAD,
+	                       DUCKDB_V2_HTTP_METHOD_DELETE, DUCKDB_V2_HTTP_METHOD_POST, DUCKDB_V2_HTTP_METHOD_OPTIONS,
+	                       DUCKDB_V2_HTTP_METHOD_PATCH);
+	CAPTURE(method);
+	HTTPSessionFixture fx(true);
+	auto provider = duckdb::make_shared_ptr<SessionTestProvider>();
+	InstallSessionProvider(fx, provider);
+	REQUIRE(fx.Create(nullptr, 0) == DUCKDB_V2_ERROR_NONE);
+	provider->fail = true;
+	REQUIRE(duckdb_v2_connection_destroy(&fx.conn) == DUCKDB_V2_ERROR_NONE);
+	duckdb_v2_http_request_handle request = nullptr;
+	{
+		const std::string url = "https://example.com/path";
+		// The URL range has no terminator and is released before the request.
+		std::vector<char> url_range(url.begin(), url.end());
+		REQUIRE(duckdb_v2_http_request_create(fx.session, method, url_range.data(), url_range.size(), &request,
+		                                      &fx.error) == DUCKDB_V2_ERROR_NONE);
+	}
+	REQUIRE(request != nullptr);
+	const uint8_t body[] = {'a', 0, 0xff};
+	const uint8_t replacement[] = {0, 'b'};
+	if (method == DUCKDB_V2_HTTP_METHOD_PUT || method == DUCKDB_V2_HTTP_METHOD_POST ||
+	    method == DUCKDB_V2_HTTP_METHOD_PATCH) {
+		REQUIRE(duckdb_v2_http_request_set_body(request, body, sizeof(body), &fx.error) == DUCKDB_V2_ERROR_NONE);
+		REQUIRE(duckdb_v2_http_request_set_body(request, nullptr, 1, &fx.error) == DUCKDB_V2_ERROR_INPUT_INVALID);
+		REQUIRE(duckdb_v2_http_request_set_body(request, replacement, sizeof(replacement), &fx.error) ==
+		        DUCKDB_V2_ERROR_NONE);
+		REQUIRE(duckdb_v2_http_request_set_body(request, body, 0, &fx.error) == DUCKDB_V2_ERROR_NONE);
+		REQUIRE(duckdb_v2_http_request_set_body(request, nullptr, 0, &fx.error) == DUCKDB_V2_ERROR_NONE);
+		REQUIRE(duckdb_v2_http_request_set_body(request, body, sizeof(body), &fx.error) == DUCKDB_V2_ERROR_NONE);
+	} else {
+		REQUIRE(duckdb_v2_http_request_set_body(request, body, sizeof(body), &fx.error) ==
+		        DUCKDB_V2_ERROR_INPUT_INVALID);
+		REQUIRE(duckdb_v2_http_request_set_body(request, nullptr, 0, &fx.error) == DUCKDB_V2_ERROR_INPUT_INVALID);
+	}
+	REQUIRE(duckdb_v2_http_request_destroy(&request) == DUCKDB_V2_ERROR_NONE);
+	REQUIRE(request == nullptr);
+	REQUIRE(duckdb_v2_http_request_destroy(&request) == DUCKDB_V2_ERROR_NONE);
+	REQUIRE(duckdb_v2_http_request_destroy(nullptr) == DUCKDB_V2_ERROR_NONE);
+	REQUIRE(provider->live_parameters == 1);
+}
+
+TEST_CASE("V2 HTTP request: invalid arguments clear the output", "[capi_v2][http_request]") {
+	HTTPSessionFixture fx(true);
+	REQUIRE(fx.Create(nullptr, 0) == DUCKDB_V2_ERROR_NONE);
+	const std::string url = "http://example.com";
+	REQUIRE(duckdb_v2_http_request_create(nullptr, DUCKDB_V2_HTTP_METHOD_INVALID, nullptr, 1, nullptr, &fx.error) ==
+	        DUCKDB_V2_ERROR_INPUT_INVALID);
+	REQUIRE(fx.error != nullptr);
+	auto request = reinterpret_cast<duckdb_v2_http_request_handle>(&fx);
+	REQUIRE(duckdb_v2_http_request_create(nullptr, DUCKDB_V2_HTTP_METHOD_GET, url.data(), url.size(), &request,
+	                                      nullptr) == DUCKDB_V2_ERROR_INPUT_INVALID);
+	REQUIRE(request == nullptr);
+	request = reinterpret_cast<duckdb_v2_http_request_handle>(&fx);
+	REQUIRE(duckdb_v2_http_request_create(fx.session, DUCKDB_V2_HTTP_METHOD_GET, nullptr, 1, &request, &fx.error) ==
+	        DUCKDB_V2_ERROR_INPUT_INVALID);
+	REQUIRE(request == nullptr);
+	for (auto method : {DUCKDB_V2_HTTP_METHOD_INVALID, DUCKDB_V2_HTTP_METHOD_MAX_ENUM}) {
+		request = reinterpret_cast<duckdb_v2_http_request_handle>(&fx);
+		REQUIRE(duckdb_v2_http_request_create(fx.session, method, url.data(), url.size(), &request, &fx.error) ==
+		        DUCKDB_V2_ERROR_INPUT_INVALID);
+		REQUIRE(request == nullptr);
+	}
+	REQUIRE(duckdb_v2_http_request_set_body(nullptr, nullptr, 0, &fx.error) == DUCKDB_V2_ERROR_INPUT_INVALID);
+}
+
 } // namespace test_capi_v2
