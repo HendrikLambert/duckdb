@@ -1,0 +1,51 @@
+# name: test/sql/logging/query_log_copy_encryption_config.test
+# description: QueryLog masks COPY and EXPORT encryption configs without changing the Parquet keys
+# group: [logging]
+
+require parquet
+
+require noforcestorage
+
+statement ok
+SET debug_force_mbedtls_unsafe = true;
+
+statement ok
+PRAGMA add_parquet_key('test_key', '0123456789abcdef');
+
+statement ok
+CALL enable_logging('QueryLog', storage='memory');
+
+statement ok
+VALUES ('0123456789abcdef'); COPY (SELECT 42 AS i) TO '{TEST_DIR}/copied.parquet' (FORMAT parquet, EnCrYpTiOn_CoNfIg {footer_key_value: '0123456789abcdef'});
+
+statement ok
+CREATE TABLE copied(i INTEGER);
+
+statement ok
+COPY copied FROM '{TEST_DIR}/copied.parquet' (ENCRYPTION_CONFIG {footer_key_value: '0123456789abcdef'}, FORMAT parquet);
+
+query I
+SELECT i FROM copied;
+----
+42
+
+statement ok
+EXPORT DATABASE '{TEST_DIR}/exported' (FORMAT parquet, ENCRYPTION_CONFIG {footer_key_value: '0123456789abcdef'});
+
+query I
+SELECT i FROM read_parquet('{TEST_DIR}/exported/copied.parquet', encryption_config={footer_key: 'test_key'});
+----
+42
+
+statement ok
+RESET debug_force_mbedtls_unsafe;
+
+query T
+SELECT message FROM duckdb_logs
+WHERE type = 'QueryLog' AND (starts_with(message, 'VALUES (') OR starts_with(ltrim(message), 'COPY ') OR starts_with(message, 'EXPORT '))
+ORDER BY query_id;
+----
+VALUES ('0123456789abcdef');
+ COPY (SELECT 42 AS i) TO '{TEST_DIR}/copied.parquet' (FORMAT parquet, EnCrYpTiOn_CoNfIg [REDACTED]);
+COPY copied FROM '{TEST_DIR}/copied.parquet' (ENCRYPTION_CONFIG [REDACTED], FORMAT parquet);
+EXPORT DATABASE '{TEST_DIR}/exported' (FORMAT parquet, ENCRYPTION_CONFIG [REDACTED]);

@@ -16,6 +16,9 @@ PEGTransformerFactory::TransformExportStatement(PEGTransformer &transformer, con
 
 	if (export_options) {
 		for (const auto &option : *export_options) {
+			if (option.name == "encryption_config") {
+				transformer.redaction.AddSpan(option.value_location);
+			}
 			if (option.name == "format") {
 				if (option.expression) {
 					throw ParserException(

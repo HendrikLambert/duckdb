@@ -222,6 +222,11 @@ GenericCopyOption PEGTransformerFactory::TransformCopyLegacyOption(PEGTransforme
 vector<GenericCopyOption>
 PEGTransformerFactory::TransformCopyOptions(PEGTransformer &transformer, const bool &has_result,
                                             const vector<GenericCopyOption> &copy_option_list) {
+	for (const auto &option : copy_option_list) {
+		if (option.name == "encryption_config") {
+			transformer.redaction.AddSpan(option.value_location);
+		}
+	}
 	return copy_option_list;
 }
 
