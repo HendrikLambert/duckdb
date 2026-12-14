@@ -32,6 +32,11 @@ unique_ptr<SQLStatement> PEGTransformerFactory::TransformAttachStatement(
 		return std::move(result);
 	}
 
+	for (const auto &option : *attach_options) {
+		if (option.name == "encryption_key") {
+			transformer.redaction.AddSpan(option.value_location);
+		}
+	}
 	auto &attach_info = *result->info;
 	SplitGenericOptions(*attach_options, attach_info.parsed_options, attach_info.options, "ATTACH");
 	return std::move(result);

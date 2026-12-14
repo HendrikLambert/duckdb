@@ -1,0 +1,49 @@
+# name: test/sql/logging/query_log_attach_encryption_key.test
+# description: QueryLog masks ATTACH encryption keys without changing the key used to open the database
+# group: [logging]
+
+require noforcestorage
+
+statement ok
+SET debug_force_mbedtls_unsafe = true;
+
+statement ok
+CALL enable_logging('QueryLog', storage='memory');
+
+statement ok
+VALUES ('dummy-key'); ATTACH '{TEST_DIR}/query_log_enc.db' AS enc (EnCrYpTiOn_KeY ('dummy-key'), TYPE duckdb);
+
+statement ok
+CREATE TABLE enc.t AS SELECT 42 AS i;
+
+statement ok
+DETACH enc;
+
+statement error
+ATTACH '{TEST_DIR}/query_log_enc.db' AS wrong_key (ENCRYPTION_KEY 'wrong-dummy-key');
+----
+Wrong encryption key used to open the database file
+
+statement ok
+ATTACH '{TEST_DIR}/query_log_enc.db' AS enc (ENCRYPTION_KEY 'dummy-key');
+
+query I
+SELECT i FROM enc.t;
+----
+42
+
+statement ok
+DETACH enc;
+
+statement ok
+RESET debug_force_mbedtls_unsafe;
+
+query I
+SELECT message FROM duckdb_logs
+WHERE type = 'QueryLog' AND (starts_with(ltrim(message), 'ATTACH ') OR starts_with(message, 'VALUES ('))
+ORDER BY query_id;
+----
+VALUES ('dummy-key');
+ ATTACH '{TEST_DIR}/query_log_enc.db' AS enc (EnCrYpTiOn_KeY [REDACTED], TYPE duckdb);
+ATTACH '{TEST_DIR}/query_log_enc.db' AS wrong_key (ENCRYPTION_KEY [REDACTED]);
+ATTACH '{TEST_DIR}/query_log_enc.db' AS enc (ENCRYPTION_KEY [REDACTED]);
