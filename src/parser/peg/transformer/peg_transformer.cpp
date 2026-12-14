@@ -339,16 +339,6 @@ void PEGTransformer::SetResultLocation(ParseResult &parse_result, TransformResul
 	if (!parse_result.GetOffset().IsValid()) {
 		return;
 	}
-	// The value rule includes delimiters that its expression or order list may have dropped.
-	auto rule = parse_result.GetRule();
-	if (rule && rule->rule_id == PEGRuleId::GenericCopyOptionValue) {
-		optional_ptr<GenericCopyOptionValue> value = TryGetTransformResult<GenericCopyOptionValue>(result);
-		auto location = parse_result.GetLocation();
-		if (value && location.IsValid() && location.length != 0) {
-			value->value_location = location;
-			return;
-		}
-	}
 	auto expression_result = TryGetTransformResult<unique_ptr<ParsedExpression>>(result);
 	if (expression_result && *expression_result && !(*expression_result)->HasQueryLocation()) {
 		SetQueryLocation(**expression_result, parse_result.GetLocation());

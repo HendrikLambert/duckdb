@@ -684,6 +684,15 @@ class UseGramPreviewEmitter:
             return None
         return child_arg.slot_idx
 
+    def can_forward_choice_child(self, rule_name, ast):
+        cpp_type = self.cpp_type(rule_name)
+        if self.is_parse_result_manual_choice_rule(rule_name, ast) or cpp_type in ("string", "Identifier"):
+            return False
+        return not self.choice_syntax_only_alternative_names(ast) and all(
+            isinstance(alt, ReferenceNode) and alt.name in self.rule_types and self.cpp_type(alt.name) == cpp_type
+            for alt in ast.alternatives
+        )
+
     def passthrough_slot(self, rule_name, ast):
         """The slot a rule returns unchanged, when its result is exactly one child's result of the same type."""
         if self.is_manual_finalize_rule(rule_name) or rule_name in self.matcher_overrides:
@@ -700,17 +709,9 @@ class UseGramPreviewEmitter:
         ):
             return None
         if isinstance(ast, ChoiceNode):
-            cpp_type = self.cpp_type(rule_name)
-            if self.is_parse_result_manual_choice_rule(rule_name, ast) or cpp_type in ("string", "Identifier"):
+            if self.rule_types[rule_name].pass_location:
                 return None
-            if self.choice_syntax_only_alternative_names(ast):
-                return None
-            for alternative in ast.alternatives:
-                if not isinstance(alternative, ReferenceNode) or alternative.name not in self.rule_types:
-                    return None
-                if self.cpp_type(alternative.name) != cpp_type:
-                    return None
-            return 0
+            return 0 if self.can_forward_choice_child(rule_name, ast) else None
         sequence_ast = ast if isinstance(ast, SequenceNode) else SequenceNode([ast])
         plan = self.sequence_plan(sequence_ast)
         child_arg = self.auto_sequence_forward_child(rule_name, plan)
@@ -1319,7 +1320,14 @@ class UseGramPreviewEmitter:
             f"arena_ptr<TransformResultValue> PEGTransformerFactory::{finalize_name(rule_name)}(PEGTransformer &transformer, "
             f"GeneratedTransformProcess &process) {{"
         )
-        if self.is_parse_result_manual_choice_rule(rule_name, ast):
+        if self.rule_types[rule_name].pass_location:
+            if not self.can_forward_choice_child(rule_name, ast):
+                raise RuleNotPlannable("pass_location on a choice requires a common typed child result")
+            lines.append(
+                f"\tauto result = Transform{rule_name}(transformer, process.TakeResult<{cpp_type}>(0), "
+                "process.parse_result.GetLocation());"
+            )
+        elif self.is_parse_result_manual_choice_rule(rule_name, ast):
             lines.append("\tauto &list_pr = process.parse_result.Cast<ListParseResult>();")
             lines.append("\tauto &choice_result = list_pr.Child<ChoiceParseResult>(0).GetResult();")
             lines.append(f"\t{cpp_type} result {{}};")
@@ -1612,7 +1620,7 @@ class UseGramPreviewEmitter:
                 raise RuleNotPlannable(f"unsupported finalize argument: {type(arg).__name__}")
         transform_args = ["transformer"] + arg_names
         if self.rule_types[rule_name].pass_location:
-            transform_args.append("process.parse_result.GetOffset()")
+            transform_args.append("process.parse_result.GetLocation()")
         lines.append(f"\tauto result = Transform{rule_name}({', '.join(transform_args)});")
         lines.append(f"\treturn {typed_result_expr(cpp_type, 'result', by_value)};")
         lines.append("}")
@@ -1857,13 +1865,17 @@ def main():
         if args.grammar is not None:
             arg_parser.error("--write always generates all statement grammar files")
         emitter.validate_all_supported()
+        collapsible_rules = load_collapsible_rules(grammar_types_file, emitter.emitted_ops_rules())
+        location_rules = {name for name, info in rule_types.items() if info.pass_location}
+        conflicts = location_rules.intersection(rule_config.keys() | set(collapsible_rules))
+        if conflicts:
+            arg_parser.error(f"pass_location requires a non-collapsible generated rule: {', '.join(sorted(conflicts))}")
         additional_result_types = load_additional_transform_result_types(grammar_types_file)
         result_types = generate_transform_result_types(rule_types, additional_result_types)
         write_hpp(emitter.emit_header_declarations(), result_types)
         write_cpp(emitter.emit_source())
         write_matcher_rule_overrides(matcher_override_config)
         packrat_rules = load_packrat_memoized_rules(grammar_types_file, all_rules.keys())
-        collapsible_rules = load_collapsible_rules(grammar_types_file, emitter.emitted_ops_rules())
         write_packrat_memoized_rules(packrat_rules)
         write_rule_labels(load_rule_labels(grammar_types_file, all_rules.keys()))
         write_collapsible_rules(collapsible_rules)

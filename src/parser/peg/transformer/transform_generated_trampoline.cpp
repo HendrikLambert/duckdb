@@ -7803,7 +7803,7 @@ static const TransformFrameOps GENERATED_FRAME_OPS[] = {
     {"GenericCopyOption", &PEGTransformerFactory::InitializePlannedTrampoline,
      &PEGTransformerFactory::FinalizeGenericCopyOptionTrampoline, &FRAME_PLAN_GenericCopyOption},
     {"GenericCopyOptionValue", &PEGTransformerFactory::InitializePlannedChoiceTrampoline,
-     &PEGTransformerFactory::FinalizePassthroughTrampoline, &FRAME_PLAN_ChoiceThrow},
+     &PEGTransformerFactory::FinalizeGenericCopyOptionValueTrampoline, &FRAME_PLAN_ChoiceThrow},
     {"GenericCopyOptionOrderList", &PEGTransformerFactory::InitializePlannedTrampoline,
      &PEGTransformerFactory::FinalizeGenericCopyOptionOrderListTrampoline, &FRAME_PLAN_GenericCopyOptionOrderList},
     {"GenericCopyOptionExpression", &PEGTransformerFactory::InitializePlannedTrampoline,
@@ -11597,6 +11597,14 @@ PEGTransformerFactory::FinalizeGenericCopyOptionTrampoline(PEGTransformer &trans
 	}
 	auto result = TransformGenericCopyOption(transformer, copy_option_name, std::move(generic_copy_option_value));
 	return transformer.MakeResult<GenericCopyOption>(result);
+}
+
+arena_ptr<TransformResultValue>
+PEGTransformerFactory::FinalizeGenericCopyOptionValueTrampoline(PEGTransformer &transformer,
+                                                                GeneratedTransformProcess &process) {
+	auto result = TransformGenericCopyOptionValue(transformer, process.TakeResult<GenericCopyOptionValue>(0),
+	                                              process.parse_result.GetLocation());
+	return transformer.MakeResult<GenericCopyOptionValue>(std::move(result));
 }
 
 arena_ptr<TransformResultValue>
@@ -16123,7 +16131,7 @@ PEGTransformerFactory::FinalizeAdditiveExpressionTailTrampoline(PEGTransformer &
 	auto term = process.TakeResult<string>(0);
 	auto multiplicative_expression = process.TakeResult<unique_ptr<ParsedExpression>>(1);
 	auto result = TransformAdditiveExpressionTail(transformer, term, std::move(multiplicative_expression),
-	                                              process.parse_result.GetOffset());
+	                                              process.parse_result.GetLocation());
 	return transformer.MakeResult<BinaryExpressionTail>(std::move(result));
 }
 

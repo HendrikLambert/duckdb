@@ -205,7 +205,9 @@ Most of the parse-result plumbing is generated. For a grammar rule `Foo`, there 
 | `InitializeFooTrampoline` / `FinalizeFooTrampoline` | generated | A two-phase transform process on the explicit transform stack: `Initialize` schedules the children, `Finalize` calls the typed body with their results and boxes the return value |
 | `TransformFoo(transformer, typed children...)` | hand-written | The semantic body: builds the AST node from already-transformed children |
 
-Rules that consist only of literals, or choice rules whose alternatives all return the same type, are generated end-to-end and need no hand-written body.
+Literal-only rules and choices whose alternatives all return the same type normally need no hand-written body.
+
+Set `pass_location: true` in `grammar_types.yml` when a typed sequence transform needs the full rule's source range. It receives a trailing `QueryLocation` after its children. A choice that would otherwise forward a typed child can opt in the same way: its body receives the chosen value and the outer rule's location. These rules must not be collapsible because their bodies need to run even for a single child.
 
 Generated transformer code refers to child rules by `PEGRuleId` rather than by name. Rules that grammar extensions
 add at runtime receive IDs past `PEGRuleId::BUILTIN_COUNT` in the compiled grammar that defines them.

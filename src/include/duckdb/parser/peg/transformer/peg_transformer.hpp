@@ -1181,6 +1181,8 @@ public:
 	                                                                               GeneratedTransformProcess &process);
 	static arena_ptr<TransformResultValue> FinalizeGenericCopyOptionTrampoline(PEGTransformer &transformer,
 	                                                                           GeneratedTransformProcess &process);
+	static arena_ptr<TransformResultValue> FinalizeGenericCopyOptionValueTrampoline(PEGTransformer &transformer,
+	                                                                                GeneratedTransformProcess &process);
 	static arena_ptr<TransformResultValue>
 	FinalizeGenericCopyOptionOrderListTrampoline(PEGTransformer &transformer, GeneratedTransformProcess &process);
 	static arena_ptr<TransformResultValue>
@@ -3071,6 +3073,8 @@ public:
 	TransformGenericCopyOptionList(PEGTransformer &transformer, const vector<GenericCopyOption> &generic_copy_option);
 	static GenericCopyOption TransformGenericCopyOption(PEGTransformer &transformer, const Identifier &copy_option_name,
 	                                                    optional<GenericCopyOptionValue> generic_copy_option_value);
+	static GenericCopyOptionValue TransformGenericCopyOptionValue(PEGTransformer &transformer,
+	                                                              GenericCopyOptionValue value, QueryLocation location);
 	static GenericCopyOptionValue
 	TransformGenericCopyOptionOrderList(PEGTransformer &transformer,
 	                                    vector<OrderByNode> generic_copy_option_parenthesized_expression_list);

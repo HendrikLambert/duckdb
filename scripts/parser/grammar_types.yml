@@ -1011,7 +1011,6 @@ GenericCopyOptionValue:
   type: "GenericCopyOptionValue"
   by_value: true
   rules:
-    - GenericCopyOptionValue
     - GenericCopyOptionOrderList
     - GenericCopyOptionExpression
     - GenericCopyOptionKeyword
@@ -1796,6 +1795,10 @@ overrides:
   ArrowFullBody:
     type: "ArrowBody"
     by_value: true
+  GenericCopyOptionValue:
+    type: "GenericCopyOptionValue"
+    by_value: true
+    pass_location: true
   AdditiveExpressionTail:
     type: "BinaryExpressionTail"
     by_value: true

@@ -159,6 +159,16 @@ PEGTransformerFactory::TransformPartitionedByCopyOption(PEGTransformer &transfor
 	return BuildGenericCopyOption(Identifier("partition_by"), std::move(generic_copy_option_value));
 }
 
+GenericCopyOptionValue PEGTransformerFactory::TransformGenericCopyOptionValue(PEGTransformer &transformer,
+                                                                              GenericCopyOptionValue value,
+                                                                              QueryLocation location) {
+	// Redaction needs the entire option value, not just an expression's error location.
+	if (location.IsValid() && location.length != 0) {
+		value.value_location = location;
+	}
+	return value;
+}
+
 GenericCopyOptionValue PEGTransformerFactory::TransformGenericCopyOptionOrderList(
     PEGTransformer &transformer, vector<OrderByNode> generic_copy_option_parenthesized_expression_list) {
 	GenericCopyOptionValue result;
