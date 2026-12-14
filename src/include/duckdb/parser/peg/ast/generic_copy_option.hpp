@@ -1,5 +1,6 @@
 #pragma once
 
+#include "duckdb/common/query_location.hpp"
 #include "duckdb/common/string.hpp"
 #include "duckdb/common/types/value.hpp"
 #include "duckdb/parser/parsed_expression.hpp"
@@ -12,6 +13,8 @@ struct GenericCopyOption {
 	Identifier name;
 	vector<Value> children; // Default value
 	unique_ptr<ParsedExpression> expression = nullptr;
+	//! Source range of the whole option operand, invalid when absent or unknown
+	QueryLocation value_location;
 
 	GenericCopyOption() {
 
@@ -22,8 +25,8 @@ struct GenericCopyOption {
 	}
 
 	GenericCopyOption(const GenericCopyOption &other)
-	    : name(other.name), children(other.children),
-	      expression(other.expression ? other.expression->Copy() : nullptr) {
+	    : name(other.name), children(other.children), expression(other.expression ? other.expression->Copy() : nullptr),
+	      value_location(other.value_location) {
 	}
 
 	GenericCopyOption &operator=(const GenericCopyOption &other) {
@@ -34,6 +37,7 @@ struct GenericCopyOption {
 		name = other.name;
 		children = other.children;
 		expression = other.expression ? other.expression->Copy() : nullptr;
+		value_location = other.value_location;
 
 		return *this;
 	}

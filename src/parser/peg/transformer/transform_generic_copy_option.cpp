@@ -98,6 +98,7 @@ static GenericCopyOption BuildGenericCopyOption(const Identifier &generic_copy_o
 	if (!has_value) {
 		return copy_option;
 	}
+	copy_option.value_location = generic_copy_option_value->value_location;
 
 	if (copy_option.name == "PARTITION_PATH") {
 		// kept as-is, as it is bound against the partition columns

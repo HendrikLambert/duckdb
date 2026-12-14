@@ -13,6 +13,7 @@
 #include "duckdb/main/settings/sql.hpp"
 #include "duckdb/storage/buffer_manager.hpp"
 #include "duckdb/parser/expression/constant_expression.hpp"
+#include "duckdb/parser/expression/function_expression.hpp"
 #include "duckdb/parser/grammar_extension.hpp"
 #include "duckdb/parser/parser.hpp"
 #include "duckdb/parser/peg/compiled_grammar.hpp"
@@ -6081,6 +6082,85 @@ TEST_CASE("Grammar extension transforms can read the query text", "[api][grammar
 	auto result = con.Query("/* leading */ SOURCE_TEXT (" + body + ")");
 	REQUIRE_NO_FAIL(*result);
 	REQUIRE(result->Collection().GetValue(0, 0) == Value(body));
+}
+
+static vector<GenericCopyOption> ParseAttachOptions(const string &sql) {
+	auto grammar = CompiledGrammar::DefaultGrammar();
+	ParserTokenizerBehavior behavior(sql);
+	grammar->GetTokenizer().TokenizeInput(behavior);
+	TokenIterator iterator(behavior);
+	vector<MatcherSuggestion> suggestions;
+	ParseResultAllocator results;
+	ArenaAllocator arena(Allocator::DefaultAllocator());
+	idx_t max_position = 0;
+	MatchContext context(suggestions, results, arena, max_position);
+	MatchState state(iterator, context);
+	auto match = grammar->TopLevelStatementMatcher().MatchParseResult(state);
+	REQUIRE(match.HasParseResult());
+
+	// Transform the options before ATTACH splits them into value and expression maps.
+	auto &statement = match.GetParseResult()->Cast<ListParseResult>().Child<OptionalParseResult>(0).GetResult();
+	auto &attach = statement.Cast<ListParseResult>().Child<ChoiceParseResult>(0).GetResult();
+	REQUIRE(attach.Name() == "AttachStatement");
+	auto &options = attach.Cast<ListParseResult>().Child<OptionalParseResult>(6).GetResult();
+	REQUIRE(options.Name() == "AttachOptions");
+	auto parser_options = ParserOptions::Builtin();
+	PEGTransformer transformer(arena, iterator, parser_options, *grammar);
+	return transformer.Transform<vector<GenericCopyOption>>(options);
+}
+
+TEST_CASE("Generic options retain the source range of the whole operand", "[api][parser_option_location]") {
+	const string prefix = "/* leading */ ATTACH 'p' AS db (";
+	SECTION("Scalar values keep the raw spelling, not the decoded length") {
+		const string first = prefix + "opt ";
+		const string bare = "parquet";
+		const string second = first + bare + ", label /* skip */ ";
+		const string literal = "'a''b'\n  'c'";
+		auto options = ParseAttachOptions(second + literal + "  )");
+		REQUIRE(options.size() == 2);
+		REQUIRE(options[0].children == vector<Value> {Value(bare)});
+		REQUIRE(options[1].children == vector<Value> {Value("a'bc")});
+		CHECK(options[0].value_location == QueryLocation(first.size(), bare.size()));
+		CHECK(options[1].value_location == QueryLocation(second.size(), literal.size()));
+	}
+	SECTION("Parenthesized values keep the delimiters when unwrapped or made into a row") {
+		const string first = prefix + "opt ";
+		const string singleton = "(42)";
+		const string second = first + singleton + ", cols ";
+		const string list = "(a, /* kept */ b)";
+		auto options = ParseAttachOptions(second + list + ")");
+		REQUIRE(options.size() == 2);
+		REQUIRE(options[0].children == vector<Value> {Value::INTEGER(42)});
+		REQUIRE(options[1].expression);
+		auto &row = options[1].expression->Cast<FunctionExpression>();
+		REQUIRE(row.FunctionName() == "row");
+		REQUIRE(row.GetArguments().size() == 2);
+		CHECK(options[0].value_location == QueryLocation(first.size(), singleton.size()));
+		CHECK(options[1].value_location == QueryLocation(second.size(), list.size()));
+	}
+	SECTION("Copy and move preserve the range and assigning a flag clears it") {
+		const string start = prefix + "partition_path ";
+		const string operand = "lower(col)";
+		auto options = ParseAttachOptions(start + operand + ", flag)");
+		REQUIRE(options.size() == 2);
+		REQUIRE(options[0].expression);
+		REQUIRE(options[0].expression->Cast<FunctionExpression>().FunctionName() == "lower");
+		REQUIRE(options[1].children.empty());
+		REQUIRE_FALSE(options[1].expression);
+		REQUIRE_FALSE(options[1].value_location.IsValid());
+		const QueryLocation expected(start.size(), operand.size());
+		GenericCopyOption copied(options[0]);
+		CHECK(copied.value_location == expected);
+		GenericCopyOption assigned;
+		assigned = copied;
+		CHECK(assigned.value_location == expected);
+		GenericCopyOption moved(std::move(copied));
+		CHECK(moved.value_location == expected);
+		copied = std::move(assigned);
+		CHECK(copied.value_location == expected);
+		copied = options[1];
+		CHECK_FALSE(copied.value_location.IsValid());
+	}
 }
 
 TEST_CASE("The parser's tokens keep the literal info the tokenizer cached", "[api][grammar_extension]") {
