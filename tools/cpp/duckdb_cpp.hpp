@@ -119,6 +119,7 @@ class QueryMetrics;
 class QueryMetricsNode;
 class HTTPSession;
 class HTTPRequest;
+class HTTPResponse;
 class HTTPHeaders;
 class FileSystem;
 class FileHandle;
@@ -7516,7 +7517,46 @@ private:
 	explicit HTTPRequest(void *impl);
 };
 
-/// Borrowed headers, valid for as long as the request. Field names are case-insensitive. Unstable API.
+/// The request failure category, separate from HTTP status and C API errors. Unstable API.
+enum class HTTPRequestErrorType : uint8_t {
+	NONE = 0,
+	UNKNOWN = 1,
+	TIMEOUT = 2,
+	CONNECT = 3,
+	TLS = 4,
+	TRANSPORT = 5,
+};
+
+/// A copied diagnostic value, independent of the response. The type is authoritative even with an empty message.
+struct HTTPRequestError {
+	HTTPRequestErrorType type;
+	std::string message;
+};
+
+/// Owned result of one send. May outlive its request and session. Unstable API.
+class HTTPResponse final : public detail::Handle<HTTPResponse> {
+	friend detail::HandleFactory;
+
+public:
+	~HTTPResponse() override;
+	HTTPResponse(HTTPResponse &&) noexcept = default;
+	HTTPResponse &operator=(HTTPResponse &&) noexcept = default;
+
+	/// Available HTTP status, or zero if absent. Diagnostic only when GetRequestError() is engaged.
+	auto GetStatus() const -> uint32_t;
+	/// Borrows const headers from this response. Attempts to modify them throw.
+	auto GetHeaders() const & -> HTTPHeaders;
+	/// Borrows binary body bytes until this response is destroyed. Throws if no buffered body is available.
+	/// A retained partial body is diagnostic only when GetRequestError() is engaged.
+	auto GetBody() const -> std::string_view;
+	/// Copies the request error and its message, or nullopt when there is no request failure.
+	auto GetRequestError() const -> std::optional<HTTPRequestError>;
+
+private:
+	explicit HTTPResponse(void *impl);
+};
+
+/// Borrowed headers, valid for as long as the request or response. Field names are case-insensitive. Unstable API.
 /// Returned strings are owned copies.
 class HTTPHeaders final : public detail::Handle<HTTPHeaders> {
 	friend detail::HandleFactory;

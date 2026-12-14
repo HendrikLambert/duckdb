@@ -57,6 +57,10 @@ struct HandleTraits<HTTPRequest> {
 	using handle = duckdb_v2_http_request_handle;
 };
 template <>
+struct HandleTraits<HTTPResponse> {
+	using handle = duckdb_v2_http_response_handle;
+};
+template <>
 struct HandleTraits<HTTPHeaders> {
 	using handle = duckdb_v2_http_headers_handle;
 };
@@ -7697,6 +7701,58 @@ auto HTTPRequest::GetHeaders() & -> HTTPHeaders {
 auto HTTPRequest::SetBody(const void *data, idx_t size) & -> HTTPRequest & {
 	CheckedAPICall(duckdb_v2_http_request_set_body, handle(), data, size);
 	return *this;
+}
+
+HTTPResponse::HTTPResponse(void *impl) : detail::Handle<HTTPResponse>(impl) {
+}
+
+HTTPResponse::~HTTPResponse() {
+	auto _h = handle();
+	duckdb_v2_http_response_destroy(&_h);
+}
+
+auto HTTPResponse::GetStatus() const -> uint32_t {
+	uint32_t status = 0;
+	CheckedAPICall(duckdb_v2_http_response_get_status, handle(), &status);
+	return status;
+}
+
+auto HTTPResponse::GetHeaders() const & -> HTTPHeaders {
+	duckdb_v2_http_headers_handle headers = nullptr;
+	CheckedAPICall(duckdb_v2_http_response_get_headers, handle(), &headers);
+	return detail::HandleFactory::Make<HTTPHeaders>(headers);
+}
+
+auto HTTPResponse::GetBody() const -> std::string_view {
+	const void *data = nullptr;
+	idx_t size = 0;
+	CheckedAPICall(duckdb_v2_http_response_get_body, handle(), &data, &size);
+	return {static_cast<const char *>(data), size};
+}
+
+static_assert(static_cast<uint8_t>(HTTPRequestErrorType::NONE) == DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE_NONE,
+              "HTTPRequestErrorType must mirror DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE");
+static_assert(static_cast<uint8_t>(HTTPRequestErrorType::UNKNOWN) == DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE_UNKNOWN,
+              "HTTPRequestErrorType must mirror DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE");
+static_assert(static_cast<uint8_t>(HTTPRequestErrorType::TIMEOUT) == DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE_TIMEOUT,
+              "HTTPRequestErrorType must mirror DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE");
+static_assert(static_cast<uint8_t>(HTTPRequestErrorType::CONNECT) == DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE_CONNECT,
+              "HTTPRequestErrorType must mirror DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE");
+static_assert(static_cast<uint8_t>(HTTPRequestErrorType::TLS) == DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE_TLS,
+              "HTTPRequestErrorType must mirror DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE");
+static_assert(static_cast<uint8_t>(HTTPRequestErrorType::TRANSPORT) == DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE_TRANSPORT,
+              "HTTPRequestErrorType must mirror DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE");
+
+auto HTTPResponse::GetRequestError() const -> std::optional<HTTPRequestError> {
+	DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE type;
+	CheckedAPICall(duckdb_v2_http_response_get_request_error_type, handle(), &type);
+	if (type == DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE_NONE) {
+		return std::nullopt;
+	}
+	const char *message = nullptr;
+	idx_t length = 0;
+	CheckedAPICall(duckdb_v2_http_response_get_request_error_message, handle(), &message, &length);
+	return HTTPRequestError {static_cast<HTTPRequestErrorType>(type), std::string(message, length)};
 }
 
 HTTPHeaders::HTTPHeaders(void *impl) : detail::Handle<HTTPHeaders>(impl) {

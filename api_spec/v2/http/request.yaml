@@ -146,8 +146,6 @@ functions:
 
       If the request supplies a header, all its values are used instead of the session defaults for that name. Defaults
       for other names still apply.
-
-      A request that has a body and no `Content-Type` header is sent with `application/octet-stream`.
     role: getter
     belongs_to: http_request
     parameters:

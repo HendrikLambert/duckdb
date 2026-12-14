@@ -33,6 +33,46 @@ struct CV2HTTPRequest {
 	idx_t body_size = 0;
 };
 
+struct CV2HTTPResponse {
+	explicit CV2HTTPResponse(HTTPResponse &response)
+	    : status(static_cast<uint32_t>(response.status)), body(std::move(response.body)),
+	      request_error(std::move(response.request_error)) {
+		headers.is_mutable = false;
+		// HTTPHeaders has no move constructor, transfer values without copying their bytes.
+		for (auto &entry : response.headers) {
+			headers.headers.Append(entry.first, std::move(entry.second));
+		}
+	}
+
+	uint32_t status;
+	CV2HTTPHeaders headers;
+	std::string body;
+	HTTPRequestError request_error;
+};
+
+static auto Convert(duckdb_v2_http_response_handle response) -> CV2HTTPResponse * {
+	return reinterpret_cast<CV2HTTPResponse *>(response);
+}
+
+static DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE Convert(HTTPRequestErrorType type) {
+	switch (type) {
+	case HTTPRequestErrorType::NONE:
+		return DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE_NONE;
+	case HTTPRequestErrorType::UNKNOWN:
+		return DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE_UNKNOWN;
+	case HTTPRequestErrorType::TIMEOUT:
+		return DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE_TIMEOUT;
+	case HTTPRequestErrorType::CONNECT:
+		return DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE_CONNECT;
+	case HTTPRequestErrorType::TLS:
+		return DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE_TLS;
+	case HTTPRequestErrorType::TRANSPORT:
+		return DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE_TRANSPORT;
+	default:
+		throw InternalException("Invalid HTTP request error type");
+	}
+}
+
 static auto Convert(duckdb_v2_http_request_handle request) -> CV2HTTPRequest * {
 	return reinterpret_cast<CV2HTTPRequest *>(request);
 }
@@ -160,6 +200,73 @@ DUCKDB_V2_ERROR duckdb_v2_http_request_destroy(duckdb_v2_http_request_handle *re
 		*request = nullptr;
 	}
 	return DUCKDB_V2_ERROR_NONE;
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_response_destroy(duckdb_v2_http_response_handle *response) {
+	if (response && *response) {
+		delete Convert(*response);
+		*response = nullptr;
+	}
+	return DUCKDB_V2_ERROR_NONE;
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_response_get_status(duckdb_v2_http_response_handle response, uint32_t *status,
+                                                   duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(response);
+	DUCKDB_CHECK_ARG(status);
+	return WithErrorHandler(err, [&]() { *status = Convert(response)->status; });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_response_get_headers(duckdb_v2_http_response_handle response,
+                                                    duckdb_v2_http_headers_handle *headers,
+                                                    duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(headers);
+	*headers = nullptr;
+	DUCKDB_CHECK_ARG(response);
+	return WithErrorHandler(err, [&]() { *headers = Convert(&Convert(response)->headers); });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_response_get_body(duckdb_v2_http_response_handle response, const void **data,
+                                                 idx_t *size, duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(data);
+	DUCKDB_CHECK_ARG(size);
+	*data = nullptr;
+	*size = 0;
+	DUCKDB_CHECK_ARG(response);
+	return WithErrorHandler(err, [&]() {
+		auto &self = *Convert(response);
+		// Native failures carry no separate marker for an available empty body.
+		if (self.request_error.GetType() != duckdb::HTTPRequestErrorType::NONE && self.body.empty()) {
+			throw duckdb::InvalidInputException("No buffered HTTP response body is available");
+		}
+		*data = self.body.c_str();
+		*size = self.body.size();
+	});
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_response_get_request_error_type(duckdb_v2_http_response_handle response,
+                                                               DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE *type,
+                                                               duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(response);
+	DUCKDB_CHECK_ARG(type);
+	return WithErrorHandler(err, [&]() { *type = Convert(Convert(response)->request_error.GetType()); });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_response_get_request_error_message(duckdb_v2_http_response_handle response,
+                                                                  const char **message, idx_t *message_length,
+                                                                  duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(response);
+	DUCKDB_CHECK_ARG(message);
+	DUCKDB_CHECK_ARG(message_length);
+	return WithErrorHandler(err, [&]() {
+		auto &error = Convert(response)->request_error;
+		if (error.GetType() == duckdb::HTTPRequestErrorType::NONE) {
+			*message = nullptr;
+			*message_length = 0;
+		} else {
+			SetStringOut(message, message_length, error.GetMessage());
+		}
+	});
 }
 
 DUCKDB_V2_ERROR duckdb_v2_http_headers_set(duckdb_v2_http_headers_handle headers, const char *name, idx_t name_length,
