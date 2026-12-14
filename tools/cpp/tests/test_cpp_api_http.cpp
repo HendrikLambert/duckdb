@@ -46,4 +46,10 @@ TEST_CASE("C++ API: HTTP sessions outlive their context and connection", "[cpp_a
 	REQUIRE(patch);
 	REQUIRE(&post.SetBody(body, sizeof(body)).SetBody(nullptr, 0) == &post);
 	REQUIRE(&patch.SetBody(body, sizeof(body)).SetBody(nullptr, 0) == &patch);
+
+	auto headers = post.GetHeaders();
+	headers.Set("X-Test", "first");
+	auto saved_value = post.GetHeaders().Get("X-Test");
+	headers.Set("X-Test", "second");
+	REQUIRE(saved_value.value() == "first");
 }

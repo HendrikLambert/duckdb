@@ -263,4 +263,103 @@ TEST_CASE("V2 HTTP request: invalid arguments clear the output", "[capi_v2][http
 	REQUIRE(duckdb_v2_http_request_set_body(nullptr, nullptr, 0, &fx.error) == DUCKDB_V2_ERROR_INPUT_INVALID);
 }
 
+TEST_CASE("V2 HTTP request: borrowed headers", "[capi_v2][http_request]") {
+	HTTPSessionFixture fx(true);
+	REQUIRE(fx.Create(nullptr, 0) == DUCKDB_V2_ERROR_NONE);
+	const std::string url = "https://example.com";
+	duckdb_v2_http_request_handle request = nullptr;
+	REQUIRE(duckdb_v2_http_request_create(fx.session, DUCKDB_V2_HTTP_METHOD_GET, url.data(), url.size(), &request,
+	                                      &fx.error) == DUCKDB_V2_ERROR_NONE);
+	duckdb_v2_http_headers_handle headers = nullptr;
+	REQUIRE(duckdb_v2_http_request_get_headers(request, &headers, &fx.error) == DUCKDB_V2_ERROR_NONE);
+	REQUIRE(headers != nullptr);
+	idx_t count = 0;
+	REQUIRE(duckdb_v2_http_headers_get_count(headers, &count, &fx.error) == DUCKDB_V2_ERROR_NONE);
+	REQUIRE(count == 0);
+
+	// Copy only the supplied ranges, including embedded zero bytes.
+	char name[] = {'X', '-', '\0', 'N', '!'};
+	char value[] = {'a', '\0', 'b', '!'};
+	REQUIRE(duckdb_v2_http_headers_set(headers, name, 4, value, 3, &fx.error) == DUCKDB_V2_ERROR_NONE);
+	name[0] = 'x';
+	name[3] = 'n';
+	value[0] = 'c';
+	REQUIRE(duckdb_v2_http_headers_append(headers, name, 4, value, 3, &fx.error) == DUCKDB_V2_ERROR_NONE);
+	name[0] = 'Y';
+	value[0] = 'z';
+	const char lookup[] = {'x', '-', '\0', 'n'};
+	REQUIRE(duckdb_v2_http_headers_set(headers, "Empty", 5, nullptr, 0, &fx.error) == DUCKDB_V2_ERROR_NONE);
+	const char *text = nullptr;
+	idx_t length = 0;
+	REQUIRE(duckdb_v2_http_headers_get(headers, lookup, sizeof(lookup), &text, &length, &fx.error) ==
+	        DUCKDB_V2_ERROR_NONE);
+	REQUIRE(text != nullptr);
+	REQUIRE(std::string(text, length) == std::string("a\0b", 3));
+	REQUIRE(duckdb_v2_http_headers_get(headers, "EMPTY", 5, &text, &length, &fx.error) == DUCKDB_V2_ERROR_NONE);
+	REQUIRE(text != nullptr);
+	REQUIRE(length == 0);
+	REQUIRE(duckdb_v2_http_headers_get(headers, "missing", 7, &text, &length, &fx.error) == DUCKDB_V2_ERROR_NONE);
+	REQUIRE(text == nullptr);
+	REQUIRE(length == 0);
+
+	REQUIRE(duckdb_v2_http_headers_get_count(headers, &count, &fx.error) == DUCKDB_V2_ERROR_NONE);
+	REQUIRE(count == 3);
+	std::vector<std::string> repeated_values;
+	const char *field_name = nullptr;
+	idx_t name_length = 0;
+	for (idx_t i = 0; i < count; i++) {
+		REQUIRE(duckdb_v2_http_headers_get_at(headers, i, &field_name, &name_length, &text, &length, &fx.error) ==
+		        DUCKDB_V2_ERROR_NONE);
+		REQUIRE(field_name != nullptr);
+		REQUIRE(text != nullptr);
+		const auto key = std::string(field_name, name_length);
+		if (key == "Empty") {
+			REQUIRE(length == 0);
+		} else {
+			REQUIRE((key == std::string("X-\0N", 4) || key == std::string(lookup, sizeof(lookup))));
+			repeated_values.emplace_back(text, length);
+		}
+	}
+	REQUIRE(repeated_values == std::vector<std::string>({std::string("a\0b", 3), std::string("c\0b", 3)}));
+	REQUIRE(duckdb_v2_http_headers_get_at(headers, count, &field_name, &name_length, &text, &length, &fx.error) ==
+	        DUCKDB_V2_ERROR_INPUT_OUT_OF_RANGE);
+
+	REQUIRE(duckdb_v2_http_headers_set(headers, lookup, sizeof(lookup), nullptr, 1, &fx.error) ==
+	        DUCKDB_V2_ERROR_INPUT_INVALID);
+	REQUIRE(duckdb_v2_http_headers_append(headers, nullptr, 1, "bad", 3, &fx.error) == DUCKDB_V2_ERROR_INPUT_INVALID);
+	REQUIRE(duckdb_v2_http_headers_remove_all(headers, nullptr, 1, &fx.error) == DUCKDB_V2_ERROR_INPUT_INVALID);
+	REQUIRE(duckdb_v2_http_headers_get(headers, lookup, sizeof(lookup), nullptr, &length, &fx.error) ==
+	        DUCKDB_V2_ERROR_INPUT_INVALID);
+	REQUIRE(duckdb_v2_http_headers_get_at(headers, 0, &field_name, nullptr, &text, &length, &fx.error) ==
+	        DUCKDB_V2_ERROR_INPUT_INVALID);
+	REQUIRE(duckdb_v2_http_headers_get_count(nullptr, &count, &fx.error) == DUCKDB_V2_ERROR_INPUT_INVALID);
+	REQUIRE(duckdb_v2_http_headers_get(headers, lookup, sizeof(lookup), &text, &length, &fx.error) ==
+	        DUCKDB_V2_ERROR_NONE);
+	REQUIRE(std::string(text, length) == std::string("a\0b", 3));
+	REQUIRE(duckdb_v2_http_headers_get_count(headers, &count, &fx.error) == DUCKDB_V2_ERROR_NONE);
+	REQUIRE(count == 3);
+
+	REQUIRE(duckdb_v2_http_headers_set(headers, lookup, sizeof(lookup), "replacement", 11, &fx.error) ==
+	        DUCKDB_V2_ERROR_NONE);
+	REQUIRE(duckdb_v2_http_headers_get_count(headers, &count, &fx.error) == DUCKDB_V2_ERROR_NONE);
+	REQUIRE(count == 2);
+	REQUIRE(duckdb_v2_http_headers_get(headers, lookup, sizeof(lookup), &text, &length, &fx.error) ==
+	        DUCKDB_V2_ERROR_NONE);
+	REQUIRE(std::string(text, length) == "replacement");
+	REQUIRE(duckdb_v2_http_headers_append(headers, lookup, sizeof(lookup), "again", 5, &fx.error) ==
+	        DUCKDB_V2_ERROR_NONE);
+	REQUIRE(duckdb_v2_http_headers_remove_all(headers, "X-\0N", 4, &fx.error) == DUCKDB_V2_ERROR_NONE);
+	REQUIRE(duckdb_v2_http_headers_remove_all(headers, "missing", 7, &fx.error) == DUCKDB_V2_ERROR_NONE);
+	REQUIRE(duckdb_v2_http_headers_get_count(headers, &count, &fx.error) == DUCKDB_V2_ERROR_NONE);
+	REQUIRE(count == 1);
+	REQUIRE(duckdb_v2_http_headers_get(headers, lookup, sizeof(lookup), &text, &length, &fx.error) ==
+	        DUCKDB_V2_ERROR_NONE);
+	REQUIRE(text == nullptr);
+	REQUIRE(length == 0);
+	REQUIRE(duckdb_v2_http_request_get_headers(request, nullptr, &fx.error) == DUCKDB_V2_ERROR_INPUT_INVALID);
+	REQUIRE(duckdb_v2_http_request_get_headers(nullptr, &headers, &fx.error) == DUCKDB_V2_ERROR_INPUT_INVALID);
+	REQUIRE(headers == nullptr);
+	REQUIRE(duckdb_v2_http_request_destroy(&request) == DUCKDB_V2_ERROR_NONE);
+}
+
 } // namespace test_capi_v2

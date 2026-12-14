@@ -119,6 +119,7 @@ class QueryMetrics;
 class QueryMetricsNode;
 class HTTPSession;
 class HTTPRequest;
+class HTTPHeaders;
 class FileSystem;
 class FileHandle;
 class FileMetadataView;
@@ -7504,12 +7505,43 @@ public:
 	HTTPRequest(HTTPRequest &&) noexcept = default;
 	HTTPRequest &operator=(HTTPRequest &&) noexcept = default;
 
+	/// Explicit request headers, initially empty. The mutable view borrows from this request.
+	auto GetHeaders() & -> HTTPHeaders;
+
 	/// Borrows a PUT, POST or PATCH body. Keep bytes valid and unchanged until replacement or request destruction.
 	/// Null data requires size zero.
 	auto SetBody(const void *data, idx_t size) & -> HTTPRequest &;
 
 private:
 	explicit HTTPRequest(void *impl);
+};
+
+/// Borrowed headers, valid for as long as the request. Field names are case-insensitive. Unstable API.
+/// Returned strings are owned copies.
+class HTTPHeaders final : public detail::Handle<HTTPHeaders> {
+	friend detail::HandleFactory;
+
+public:
+	HTTPHeaders(HTTPHeaders &&) noexcept = default;
+	HTTPHeaders &operator=(HTTPHeaders &&) noexcept = default;
+	~HTTPHeaders() override = default;
+
+	/// Copies a field line, replacing all previous values for this name.
+	auto Set(std::string_view name, std::string_view value) & -> HTTPHeaders &;
+	/// Copies another field line after this name's existing values.
+	auto Append(std::string_view name, std::string_view value) & -> HTTPHeaders &;
+	/// Removes every field line for this name. An absent name is a no-op.
+	auto RemoveAll(std::string_view name) & -> HTTPHeaders &;
+	/// Counts field lines, including repeated names.
+	auto GetCount() const -> idx_t;
+	/// Copies the first value, or nullopt if absent. A present empty value is an engaged optional.
+	auto Get(std::string_view name) const -> std::optional<std::string>;
+	/// Copies a name and value. Values for one name retain insertion order, other ordering is unspecified.
+	/// @throws OutOfRangeException When the index is out of range.
+	auto GetAt(idx_t index) const -> std::pair<std::string, std::string>;
+
+private:
+	explicit HTTPHeaders(void *impl);
 };
 
 //----------------------------------------------------------------------------------------------------------------------

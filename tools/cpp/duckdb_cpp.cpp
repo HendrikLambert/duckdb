@@ -57,6 +57,10 @@ struct HandleTraits<HTTPRequest> {
 	using handle = duckdb_v2_http_request_handle;
 };
 template <>
+struct HandleTraits<HTTPHeaders> {
+	using handle = duckdb_v2_http_headers_handle;
+};
+template <>
 struct HandleTraits<Factory> {
 	using handle = duckdb_v2_factory_handle;
 };
@@ -7684,9 +7688,58 @@ HTTPRequest::~HTTPRequest() {
 	duckdb_v2_http_request_destroy(&_h);
 }
 
+auto HTTPRequest::GetHeaders() & -> HTTPHeaders {
+	duckdb_v2_http_headers_handle headers = nullptr;
+	CheckedAPICall(duckdb_v2_http_request_get_headers, handle(), &headers);
+	return detail::HandleFactory::Make<HTTPHeaders>(headers);
+}
+
 auto HTTPRequest::SetBody(const void *data, idx_t size) & -> HTTPRequest & {
 	CheckedAPICall(duckdb_v2_http_request_set_body, handle(), data, size);
 	return *this;
+}
+
+HTTPHeaders::HTTPHeaders(void *impl) : detail::Handle<HTTPHeaders>(impl) {
+}
+
+auto HTTPHeaders::Set(std::string_view name, std::string_view value) & -> HTTPHeaders & {
+	CheckedAPICall(duckdb_v2_http_headers_set, handle(), name.data(), name.size(), value.data(), value.size());
+	return *this;
+}
+
+auto HTTPHeaders::Append(std::string_view name, std::string_view value) & -> HTTPHeaders & {
+	CheckedAPICall(duckdb_v2_http_headers_append, handle(), name.data(), name.size(), value.data(), value.size());
+	return *this;
+}
+
+auto HTTPHeaders::RemoveAll(std::string_view name) & -> HTTPHeaders & {
+	CheckedAPICall(duckdb_v2_http_headers_remove_all, handle(), name.data(), name.size());
+	return *this;
+}
+
+auto HTTPHeaders::GetCount() const -> idx_t {
+	idx_t count = 0;
+	CheckedAPICall(duckdb_v2_http_headers_get_count, handle(), &count);
+	return count;
+}
+
+auto HTTPHeaders::Get(std::string_view name) const -> std::optional<std::string> {
+	const char *value = nullptr;
+	idx_t length = 0;
+	CheckedAPICall(duckdb_v2_http_headers_get, handle(), name.data(), name.size(), &value, &length);
+	if (!value) {
+		return std::nullopt;
+	}
+	return std::string(value, length);
+}
+
+auto HTTPHeaders::GetAt(idx_t index) const -> std::pair<std::string, std::string> {
+	const char *name = nullptr;
+	idx_t name_length = 0;
+	const char *value = nullptr;
+	idx_t value_length = 0;
+	CheckedAPICall(duckdb_v2_http_headers_get_at, handle(), index, &name, &name_length, &value, &value_length);
+	return {std::string(name, name_length), std::string(value, value_length)};
 }
 
 //----------------------------------------------------------------------------------------------------------------------
