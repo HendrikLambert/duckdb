@@ -6,6 +6,7 @@
 #include "duckdb/parser/parser.hpp"
 #include "duckdb/parser/sql_statement.hpp"
 #include "duckdb/parser/statement/create_statement.hpp"
+#include "duckdb/parser/statement/multi_statement.hpp"
 #include "duckdb/parser/parsed_data/create_info.hpp"
 
 using namespace duckdb;
@@ -216,6 +217,85 @@ TEST_CASE("ParseIterator: comments before a statement are part of its query text
 	REQUIRE(parser.statements.size() == 2);
 	REQUIRE(parser.statements[0]->query == stmts[0]->query);
 	REQUIRE(parser.statements[1]->query == stmts[1]->query);
+}
+
+TEST_CASE("CREATE SECRET masks only option operands in its own source slice", "[api][statement_redaction]") {
+	const string first = " /* é */ SELECT 1;;";
+	const string second = " -- lead\nCREATE TEMP SECRET demo IN memory "
+	                      "(TYPE s3, PROVIDER config, SCOPE ('here'), token 'd''émo');;";
+	const string third = "\n SELECT 'd''émo';  ";
+	const string masked = " -- lead\nCREATE TEMP SECRET demo IN memory "
+	                      "(TYPE [REDACTED], PROVIDER [REDACTED], SCOPE [REDACTED], token [REDACTED]);;";
+
+	auto parser = Parser::GetBuiltinParser();
+	parser.ParseQuery(first + second + third);
+	REQUIRE(parser.statements.size() == 3);
+	const auto &secret = *parser.statements[1];
+	CHECK(parser.statements[0]->GetRedactedQuery() == first);
+	CHECK(secret.GetRedactedQuery() == masked);
+	CHECK(secret.query == second);
+	CHECK(secret.Copy()->GetRedactedQuery() == masked);
+	CHECK(parser.statements[2]->GetRedactedQuery() == third);
+}
+
+TEST_CASE("A nested CREATE SECRET contributes to its outer statement", "[api][statement_redaction]") {
+	auto parser = Parser::GetBuiltinParser();
+	parser.ParseQuery("EXPLAIN CREATE SECRET demo (TYPE s3); SELECT 's3'");
+	REQUIRE(parser.statements.size() == 2);
+	CHECK(parser.statements[0]->GetRedactedQuery() == "EXPLAIN CREATE SECRET demo (TYPE [REDACTED]);");
+	CHECK(parser.statements[1]->GetRedactedQuery() == " SELECT 's3'");
+
+	// A later parser input must not replace the query paired with the first input's ranges.
+	parser.ParseQuery("SELECT 2");
+	CHECK(parser.statements[0]->GetRedactedQuery() == "EXPLAIN CREATE SECRET demo (TYPE [REDACTED]);");
+}
+
+TEST_CASE("PIVOT children mask regenerated SQL only for sensitive statements", "[api][statement_redaction]") {
+	const string pivot = "PIVOT (SELECT 'dummy_pivot_value' AS k) ON k";
+	const string secret = "CREATE SECRET demo (TYPE HTTP, BEARER_TOKEN (" + pivot + "));";
+	auto parser = Parser::GetBuiltinParser();
+	parser.ParseQuery(secret + pivot);
+	REQUIRE(parser.statements.size() == 2);
+
+	auto &wrapped = parser.statements[0]->Cast<MultiStatement>();
+	CHECK(wrapped.GetRedactedQuery() == "CREATE SECRET demo (TYPE [REDACTED], BEARER_TOKEN [REDACTED]);");
+	CHECK(wrapped.query == secret);
+	REQUIRE(wrapped.statements.size() == 2);
+	for (const auto &child : wrapped.statements) {
+		const auto generated = child->query;
+		CHECK(StringUtil::Contains(generated, "dummy_pivot_value"));
+		CHECK(child->GetRedactedQuery() == "[REDACTED]");
+		CHECK(child->query == generated);
+	}
+
+	auto &ordinary = parser.statements[1]->Cast<MultiStatement>();
+	CHECK(ordinary.GetRedactedQuery() == pivot);
+	REQUIRE(ordinary.statements.size() == 2);
+	for (const auto &child : ordinary.statements) {
+		CHECK(child->GetRedactedQuery() == child->query);
+	}
+}
+
+TEST_CASE("Rendering validates all collected ranges and coalesces overlaps", "[api][statement_redaction]") {
+	auto parser = Parser::GetBuiltinParser();
+	parser.ParseQuery("SELECT 0; SELECT 'abcdef';");
+	auto &stmt = *parser.statements.back();
+	auto &metadata = stmt.redaction;
+	metadata.AddSpan(QueryLocation(20, 5));
+	string expected = "[REDACTED]";
+	SECTION("Overlapping, nested and duplicate ranges in non-source order") {
+		metadata.AddSpan(QueryLocation(17, 5));
+		metadata.AddSpan(QueryLocation(18, 1));
+		metadata.AddSpan(QueryLocation(20, 5));
+		expected = " SELECT [REDACTED];";
+	}
+	SECTION("A known sensitive operand with no location") {
+		metadata.AddSpan(QueryLocation::Invalid());
+	}
+	SECTION("End outside the slice") {
+		metadata.AddSpan(QueryLocation(23, 4));
+	}
+	CHECK(stmt.GetRedactedQuery() == expected);
 }
 
 //===--------------------------------------------------------------------===//

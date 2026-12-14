@@ -17,6 +17,19 @@
 
 namespace duckdb {
 
+struct StatementRedaction {
+	//! Start of the query slice in the full parser input, including any leading trivia
+	optional_idx statement_start;
+	//! Sensitive operand ranges in that same input's byte coordinates
+	vector<QueryLocation> spans;
+	//! Mask the whole query instead of applying source ranges
+	bool redact_statement = false;
+
+	void AddSpan(QueryLocation location) {
+		spans.push_back(location);
+	}
+};
+
 //! SQLStatement is the base class of any type of SQL statement.
 class SQLStatement {
 public:
@@ -38,6 +51,13 @@ public:
 	bool has_anonymous_parameters = false;
 	//! The query text that corresponds to this SQL statement
 	string query;
+	//! Source-only metadata paired with query, not with regenerated SQL or the serialized AST
+	StatementRedaction redaction;
+
+	//! Keep the original query and its redaction policy together when replacing a statement
+	void MoveQueryFrom(SQLStatement &source);
+	//! Return a copy of query masking the collected operands, not a general-purpose SQL sanitizer
+	DUCKDB_API string GetRedactedQuery() const;
 
 protected:
 	SQLStatement(const SQLStatement &other) = default;

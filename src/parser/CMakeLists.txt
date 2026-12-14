@@ -26,6 +26,7 @@ add_library_unity(
   query_error_context.cpp
   query_node.cpp
   result_modifier.cpp
+  sql_statement.cpp
   token_iterator.cpp
   tableref.cpp)
 set(ALL_OBJECT_FILES

@@ -558,7 +558,7 @@ unique_ptr<PreparedStatement> ClientContext::PrepareInternal(ClientContextLock &
 		if (statement->type != StatementType::DISCONNECT_STATEMENT) {
 			// it runs on the connected database only, also when parsed before CONNECT
 			auto passthrough = make_uniq<PassthroughStatement>();
-			passthrough->query = std::move(statement->query);
+			passthrough->MoveQueryFrom(*statement);
 			passthrough->stmt_location = statement->stmt_location;
 			statement = std::move(passthrough);
 		}
@@ -798,7 +798,7 @@ unique_ptr<QueryResult> ClientContext::SubmitStatement(ClientContextLock &lock, 
 			}
 			auto rewritten = WrapAsSelect(std::move(remote_ref));
 			// the rewrite is invisible to the user - keep reporting the SQL they issued
-			rewritten->query = std::move(statement->query);
+			rewritten->MoveQueryFrom(*statement);
 			statement = std::move(rewritten);
 			// it shares the transaction the local one holds on the connected database, if there is one
 			outside_local_transaction =

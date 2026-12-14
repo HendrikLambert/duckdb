@@ -29,6 +29,7 @@ unique_ptr<CreateStatement> PEGTransformerFactory::TransformCreateSecretStmt(
 		info->storage_type = Identifier(StringUtil::Lower(secret_storage_specifier->GetIdentifierName()));
 	}
 	for (const auto &option : generic_copy_option_list) {
+		transformer.redaction.AddSpan(option.value_location);
 		auto lower_name = StringUtil::Lower(option.name.GetIdentifierName());
 		if (lower_name == "scope") {
 			info->scope = option.GetFirstChildOrExpression();

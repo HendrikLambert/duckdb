@@ -660,6 +660,8 @@ public:
 
 	deque<identifier_map_t<unique_ptr<WindowExpression>>> window_clauses;
 
+	//! Redaction metadata for the final top-level statement
+	StatementRedaction redaction;
 	vector<unique_ptr<CreatePivotEntry>> pivot_entries;
 	vector<reference<CommonTableExpressionMap>> stored_cte_map;
 

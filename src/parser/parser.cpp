@@ -169,6 +169,7 @@ void Parser::ParseQuery(const string &query_p) {
 		for (idx_t i = first_statement; i < statements.size(); i++) {
 			auto &statement = statements[i];
 			statement->query = query.substr(statement->stmt_location.offset, statement->stmt_location.length);
+			statement->redaction.statement_start = statement->stmt_location.GetOffset();
 			statement->stmt_location = QueryLocation(0, statement->query.size());
 			if (statement->type == StatementType::CREATE_STATEMENT) {
 				auto &create = statement->Cast<CreateStatement>();

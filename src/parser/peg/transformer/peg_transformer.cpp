@@ -403,6 +403,7 @@ void PEGTransformer::ClearParameters() {
 
 void PEGTransformer::Clear() {
 	ClearParameters();
+	redaction = StatementRedaction();
 	pivot_entries.clear();
 	stored_cte_map.clear();
 	window_clauses.clear();
@@ -489,6 +490,12 @@ unique_ptr<SQLStatement> PEGTransformer::CreatePivotStatement(unique_ptr<SQLStat
 	result->stmt_location = statement->stmt_location;
 	statement->query = statement->ToString();
 	result->statements.push_back(std::move(statement));
+	if (redaction.redact_statement || !redaction.spans.empty()) {
+		// Any child can repeat sensitive operands, but source spans do not apply to regenerated SQL.
+		for (auto &child : result->statements) {
+			child->redaction.redact_statement = true;
+		}
+	}
 	return std::move(result);
 }
 

@@ -136,6 +136,7 @@ bool ParseIterator::PeekInternal() {
 		next_statement_offset = stmt_end;
 		if (stmt) {
 			stmt->query = sql.substr(stmt_start, stmt_end - stmt_start);
+			stmt->redaction.statement_start = stmt_start;
 			stmt->stmt_location = QueryLocation(0, stmt->query.size());
 			if (stmt->type == StatementType::CREATE_STATEMENT) {
 				auto &create = stmt->Cast<CreateStatement>();
