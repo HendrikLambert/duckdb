@@ -151,6 +151,7 @@ void Parser::ParseQuery(const string &query_p) {
 	TokenIterator token_iterator(behavior);
 	// A statement's text starts where the previous one ended, so comments and whitespace before its
 	// first token belong to it; the last statement runs to the end of the input.
+	const auto first_statement = statements.size();
 	idx_t stmt_start = 0;
 	while (token_iterator.Current()) {
 		auto stmt = ParseTopLevelStatement(token_iterator, query);
@@ -162,10 +163,11 @@ void Parser::ParseQuery(const string &query_p) {
 		stmt_start = stmt_end;
 	}
 
-	if (!statements.empty()) {
+	if (statements.size() > first_statement) {
 		auto &last_location = statements.back()->stmt_location;
 		last_location = QueryLocation(last_location.offset, query.size() - last_location.offset);
-		for (auto &statement : statements) {
+		for (idx_t i = first_statement; i < statements.size(); i++) {
+			auto &statement = statements[i];
 			statement->query = query.substr(statement->stmt_location.offset, statement->stmt_location.length);
 			statement->stmt_location = QueryLocation(0, statement->query.size());
 			if (statement->type == StatementType::CREATE_STATEMENT) {
