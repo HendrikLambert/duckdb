@@ -6084,6 +6084,49 @@ TEST_CASE("Grammar extension transforms can read the query text", "[api][grammar
 	REQUIRE(result->Collection().GetValue(0, 0) == Value(body));
 }
 
+static arena_ptr<TransformResultValue> FinalizePrivateValue(PEGTransformer &transformer, ParseResult &parse_result) {
+	auto &operand = parse_result.Cast<ListParseResult>().Child<StringLiteralParseResult>(1);
+	transformer.redaction.AddSpan(operand.GetLocation());
+	return transformer.MakeResult<unique_ptr<ParsedExpression>>(operand.ToExpression());
+}
+
+class PrivateValueGrammarExtension final : public GrammarExtension {
+public:
+	PrivateValueGrammarExtension() : GrammarExtension("private_value", "PRIVATE_VALUE <string>") {
+	}
+
+	vector<GrammarChange> GetChanges() const override {
+		auto start = [](PEGTransformer &transformer, ParseResult &parse_result) {
+			return transformer.MakeProcess<FinalizeTransformProcess>(transformer, parse_result, FinalizePrivateValue);
+		};
+		return {GrammarChange::AddRule("PrivateValue <- 'PRIVATE_VALUE' StringLiteral", start),
+		        GrammarChange::PrependChoice("SingleExpression", "PrivateValue")};
+	}
+};
+
+TEST_CASE("QueryLog masks only the operand marked by a grammar extension",
+          "[api][grammar_extension][grammar_redaction]") {
+	DuckDB db(nullptr);
+	Connection con(db);
+	GrammarExtension::Register(*db.instance, make_shared_ptr<PrivateValueGrammarExtension>());
+	REQUIRE_NO_FAIL(con.Query("SET active_grammar_extensions = ['private_value']"));
+	REQUIRE_NO_FAIL(con.Query("CALL enable_logging('QueryLog', storage='memory')"));
+
+	auto result = con.Query("/* grammar */ VALUES ('grammar-demo-only');"
+	                        " /* grammar */ SELECT PRIVATE_VALUE 'grammar-demo-only', 'grammar-demo-only';");
+	REQUIRE(CHECK_COLUMN(result, 0, {Value("grammar-demo-only")}));
+	REQUIRE(result->next);
+	REQUIRE(CHECK_COLUMN(result->next, 0, {Value("grammar-demo-only")}));
+
+	auto logs = con.Query("SELECT message FROM duckdb_logs WHERE type = 'QueryLog' "
+	                      "AND starts_with(ltrim(message), '/* grammar */') ORDER BY query_id");
+	REQUIRE_NO_FAIL(*logs);
+	REQUIRE(logs->RowCount() == 2);
+	auto &messages = logs->Collection();
+	REQUIRE(messages.GetValue(0, 0) == Value("/* grammar */ VALUES ('grammar-demo-only');"));
+	REQUIRE(messages.GetValue(0, 1) == Value(" /* grammar */ SELECT PRIVATE_VALUE [REDACTED], 'grammar-demo-only';"));
+}
+
 static vector<GenericCopyOption> ParseAttachOptions(const string &sql) {
 	auto grammar = CompiledGrammar::DefaultGrammar();
 	ParserTokenizerBehavior behavior(sql);

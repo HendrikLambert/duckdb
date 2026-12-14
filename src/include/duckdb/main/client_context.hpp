@@ -420,7 +420,7 @@ private:
 	//! Begins one statement of the active query: its query number, its text and its query log line
 	void BeginStatementInternal(ClientContextLock &lock, const string &query);
 	//! Refreshes the logger for the statement that begins
-	void RefreshLoggerInternal();
+	void RefreshLoggerInternal(const SQLStatement &statement);
 	//! Replaces the logger with one created from the up-to-date log config
 	void ResetLoggerInternal(const LoggingContext &logging_context);
 	//! Ends the statement of a query that expands into several once it finished, and starts the next one

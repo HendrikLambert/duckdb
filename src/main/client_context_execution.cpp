@@ -44,7 +44,7 @@ void ClientContext::BeginQueryInternal(ClientContextLock &lock, PreprocessedStat
 	if (ValidChecker::IsInvalidated(db_inst)) {
 		throw ErrorManager::InvalidatedDatabase(*this, ValidChecker::InvalidatedMessage(db_inst));
 	}
-	auto query = statements.statements[0]->query;
+	const auto &statement = *statements.statements[0];
 	active_query = make_uniq<ActiveQueryContext>(std::move(statements), BlockAllocator::Get(db_inst));
 	active_query->format = parameters.format;
 	if (retention == Retention::RETAINED_AT_SUBMISSION) {
@@ -59,7 +59,7 @@ void ClientContext::BeginQueryInternal(ClientContextLock &lock, PreprocessedStat
 			throw;
 		}
 	}
-	BeginStatementInternal(lock, query);
+	BeginStatementInternal(lock, statement.query);
 
 	query_progress.Initialize();
 	// A COMMIT suppresses interrupts only until the next query, which starts here. Otherwise a later statement in the
@@ -96,7 +96,7 @@ void ClientContext::BeginQueryInternal(ClientContextLock &lock, PreprocessedStat
 		EndQueryInternal(lock, false, false, &begin_error);
 		begin_error.Throw();
 	}
-	RefreshLoggerInternal();
+	RefreshLoggerInternal(statement);
 }
 
 void ClientContext::BeginStatementInternal(ClientContextLock &lock, const string &query) {
@@ -105,7 +105,7 @@ void ClientContext::BeginStatementInternal(ClientContextLock &lock, const string
 	active_query->query = query;
 }
 
-void ClientContext::RefreshLoggerInternal() {
+void ClientContext::RefreshLoggerInternal(const SQLStatement &statement) {
 	// Flush the old logger.
 	context->GetLogger().Flush();
 
@@ -115,7 +115,7 @@ void ClientContext::RefreshLoggerInternal() {
 	logging_context.transaction_id = transaction.ActiveTransaction().global_transaction_id;
 	logging_context.query_id = transaction.GetActiveQuery();
 	ResetLoggerInternal(logging_context);
-	DUCKDB_LOG(*this, QueryLogType, active_query->query);
+	DUCKDB_LOG(*this, QueryLogType, statement.GetRedactedQuery());
 }
 
 void ClientContext::ResetLoggerInternal(const LoggingContext &logging_context) {
@@ -582,7 +582,7 @@ unique_ptr<QueryResult> ClientContext::AdvanceStatementInternal(ClientContextLoc
 	QueryProfiler::Get(*context).EndQuery();
 	auto statement = active_query->TakeNextStatement();
 	BeginStatementInternal(lock, statement->query);
-	RefreshLoggerInternal();
+	RefreshLoggerInternal(*statement);
 	NotifyStatementBeginInternal(lock);
 	QueryParameters parameters(active_query->format);
 	auto produced = SubmitStatementInternal(lock, std::move(statement), parameters);
