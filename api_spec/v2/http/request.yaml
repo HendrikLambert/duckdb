@@ -8,7 +8,8 @@ callbacks:
     description: |
       Called once when a response's status and headers are available, before any body bytes are delivered, even if the
       body is empty. If another attempt produces a response, this callback runs again before that response's body, so
-      the caller can reset its output.
+      the caller can reset its output. This callback does not establish that the transfer will complete. Its response
+      view has retry stop reason `HTTP_RETRY_STOP_REASON_NONE`, since no retry has been refused.
 
       Return true to continue or false to stop at the headers. On a stop, `[[http_request_send]]` succeeds with this
       response's status and headers, without delivering or buffering the body. Reporting an error through `err` fails
@@ -34,8 +35,8 @@ callbacks:
       body produces no calls. The bytes are borrowed only until the callback returns.
 
       Return true to continue or false to stop successfully after this chunk. The stop and error rules are the same as
-      for `[[http_on_response_start]]`. If the send fails, DuckDB does not undo any output the caller has already
-      written.
+      for `[[http_on_response_start]]`. A returned request-error result or a C API failure does not undo any output the
+      caller has already written.
     parameters:
       data:
         type: void
@@ -251,34 +252,6 @@ functions:
           `[[error_info_destroy]]`.
     return_type: ERROR
 
-  http_request_set_on_retry:
-    lifecycle:
-      - ["unstable", "v2.1.0", "2026-12-04"]
-    description: |
-      Sets the callback that chooses the retry action after each attempt. Only call this while the request is not being
-      sent.
-
-      Without a callback, DuckDB uses `HTTP_RETRY_ACTION_DEFAULT`. Clearing the callback restores this behavior.
-    role: setter
-    belongs_to: http_request
-    parameters:
-      request:
-        type: http_request
-        description: The request.
-      callback:
-        type: http_on_retry
-        description: The callback, or NULL to clear it.
-      user_data:
-        type: void
-        indirection: 1
-        description: Optional caller-owned pointer passed to the callback. Ignored when clearing it.
-      err:
-        type: error_info
-        indirection: 1
-        description: Optional. On failure, receives an opaque info handle the caller must destroy via
-          `[[error_info_destroy]]`.
-    return_type: ERROR
-
   http_request_destroy:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-11-17"]
@@ -310,33 +283,44 @@ functions:
       with the configured retry limits for this send if none is attached. Sending with a finished budget returns
       `ERROR_INPUT_INVALID` without making an attempt.
 
-      The callback set with `[[http_request_set_on_retry]]` selects the retry action. Without one, DuckDB applies
-      `HTTP_RETRY_ACTION_DEFAULT`, which never retries a `POST`. An explicit retry action can authorize replay of a
-      `POST`. DuckDB owns admission and backoff regardless of which HTTP provider sends each attempt.
+      Before a caller-driven resend with an attached budget, use `[[http_budget_prepare_retry]]` or
+      `[[http_budget_prepare_correction]]` and send only if allowed. Preparation already accounts for the first attempt
+      of that resend. Further retries within the send consume the remaining shared budget.
+
+      DuckDB applies its default retry policy, which never retries a `POST` or `PATCH`. DuckDB owns admission and
+      backoff regardless of which HTTP provider sends each attempt.
 
       Without an attached budget, DuckDB settles the quota when the send ends using the final HTTP result and retry
-      decision. Requesting a retry, explicitly or through `DEFAULT`, rejects the current attempt for quota settlement,
-      even if the budget refuses another attempt. A delivery callback stop uses the HTTP status, while callback errors
-      and exceptions are unsuccessful outcomes. An attached budget is only settled by `[[http_budget_finish]]`, not by
-      this call.
+      decision. A retry requested by the policy rejects the current attempt for quota settlement, even if the budget
+      refuses another attempt. A delivery callback stop uses the HTTP status, while callback errors and exceptions are
+      unsuccessful outcomes. An attached budget is only settled by `[[http_budget_finish]]`, not by this call.
 
       Callbacks for this send run one at a time, before the call returns. They receive neither informational responses
       nor redirects that DuckDB follows. They must not modify, resend or destroy the active request, or unwind across
       the C boundary. Callback errors and exceptions terminate the send without another attempt.
 
-      A completed HTTP response returns `ERROR_NONE`, even for HTTP error statuses such as `404` or `500`. A response or
-      content callback stop also returns `ERROR_NONE` with the response. If retry admission refuses another attempt, the
-      last result is returned under the same rules. A transport failure returns an error and no response, even if HTTP
-      headers were received. Other errors also return no response. Errors include:
+      A completed HTTP response returns `ERROR_NONE` with a response, even for HTTP error statuses such as `404` or
+      `500`. A returned request or transport failure also returns `ERROR_NONE` with a response containing the request
+      error type and message, accessible through `[[http_response_get_request_error_type]]` and
+      `[[http_response_get_request_error_message]]`. Available status, headers and partial buffered body are preserved
+      as diagnostics, not as a completed response. A request error takes precedence even over a status such as `200`.
+      Field availability can differ by transport.
 
-      - `ERROR_IO_NETWORK_TIMEOUT`: connecting or transferring took too long.
-      - `ERROR_IO_NETWORK_CONNECT`: the host could not be resolved or connected to.
-      - `ERROR_IO_NETWORK_TLS`: the TLS handshake or the certificate verification failed.
-      - `ERROR_IO_NETWORK`: another network failure, such as a lost connection.
-      - `ERROR_CONFIGURATION_PERMISSION`: the configuration does not allow access to the URL.
+      A response or content callback stop also returns `ERROR_NONE` with the response and request error type
+      `HTTP_REQUEST_ERROR_TYPE_NONE`, without further callbacks or attempts. If retry admission refuses another attempt,
+      the last result is returned under the same rules. `[[http_response_get_retry_stop_reason]]` reports only this
+      send's HTTP-local retry termination, not caller-side corrections or outer-loop termination.
 
-      The request can be sent again after this call returns. Each successful send returns a separate response that the
-      caller must destroy with `[[http_response_destroy]]`.
+      Invalid input, access failure, callback errors and terminal exceptions return a C API error with no response.
+      Actual thrown exceptions follow that path even when their error code is a network code. Error-looking or
+      serialized diagnostic text in a returned request error is not interpreted as a thrown exception.
+      `ERROR_CONFIGURATION_PERMISSION`, for example, reports that the configuration does not allow access to the URL.
+
+      Request errors use `[[HTTP_REQUEST_ERROR_TYPE]]`, separate from C API `ERROR` codes. The type is authoritative
+      even when the diagnostic message is empty.
+
+      The request can be sent again after this call returns. Each `ERROR_NONE` return supplies a separate owned response
+      that the caller must destroy with `[[http_response_destroy]]`, including a request-error result.
     parameters:
       request:
         type: http_request
@@ -345,8 +329,8 @@ functions:
         type: http_response
         indirection: 1
         kind: OUT
-        description: On success, receives the const response. Owned by the caller, destroy via
-          `[[http_response_destroy]]`.
+        description: On ERROR_NONE, receives the const send result, including any request error. NULL on C API failure.
+          Owned by the caller, destroy via `[[http_response_destroy]]`.
       err:
         type: error_info
         indirection: 1

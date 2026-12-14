@@ -1,6 +1,36 @@
 module: http response
 
 #-----------------------------------------------------------------------------------------------------------------------
+# Enums
+#-----------------------------------------------------------------------------------------------------------------------
+enums:
+  HTTP_REQUEST_ERROR_TYPE:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-14"]
+    description: |
+      The request failure category for one HTTP send result, separate from C API `ERROR` codes. The type, not the
+      diagnostic message, determines whether a request failed.
+    values:
+      HTTP_REQUEST_ERROR_TYPE_NONE:
+        value: 0
+        description: No request failure. Does not imply logical success, a successful HTTP status or a complete body.
+      HTTP_REQUEST_ERROR_TYPE_UNKNOWN:
+        value: 1
+        description: An unclassified request failure, not necessarily a transport failure.
+      HTTP_REQUEST_ERROR_TYPE_TIMEOUT:
+        value: 2
+        description: Connecting or transferring took too long.
+      HTTP_REQUEST_ERROR_TYPE_CONNECT:
+        value: 3
+        description: Resolving or connecting to the host or proxy failed.
+      HTTP_REQUEST_ERROR_TYPE_TLS:
+        value: 4
+        description: The TLS handshake or peer certificate verification failed.
+      HTTP_REQUEST_ERROR_TYPE_TRANSPORT:
+        value: 5
+        description: A known transport failure not classified as TIMEOUT, CONNECT or TLS.
+
+#-----------------------------------------------------------------------------------------------------------------------
 # Functions
 #-----------------------------------------------------------------------------------------------------------------------
 functions:
@@ -8,8 +38,11 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-11-24"]
     description: |
-      Reads the numeric HTTP status code. HTTP error statuses such as `404` and `500` are returned in `*status`, not as
-      errors from this call.
+      Reads the available numeric HTTP status code, or zero when unavailable. HTTP error statuses such as `404` and
+      `500` are returned in `*status`, not as errors from this call.
+
+      When `[[http_response_get_request_error_type]]` reports a type other than `HTTP_REQUEST_ERROR_TYPE_NONE`, the
+      status is diagnostic only. Even `200` does not indicate a completed response in that case.
     role: getter
     belongs_to: http_response
     parameters:
@@ -20,7 +53,7 @@ functions:
         type: u32
         indirection: 1
         kind: OUT
-        description: Receives the HTTP status code.
+        description: Receives the HTTP status code, or zero when unavailable.
       err:
         type: error_info
         indirection: 1
@@ -32,8 +65,11 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-11-24"]
     description: |
-      Borrows the response headers, including repeated field lines. They are mutable if the response handle is mutable,
-      and const otherwise.
+      Borrows the available response headers, including repeated field lines. They are mutable if the response handle is
+      mutable, and const otherwise. Unavailable headers enumerate as an empty collection.
+
+      On a request-error result, available headers are diagnostics and need not be complete. Their availability can
+      differ by transport.
     role: getter
     belongs_to: http_response
     parameters:
@@ -56,12 +92,15 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-11-24"]
     description: |
-      Borrows the response body as const bytes. The bytes remain valid until the body is replaced or the response handle
-      is no longer valid. An empty buffered body has size zero and its data pointer may be NULL.
+      Borrows the available buffered response body as const bytes. The bytes remain valid until the body is replaced or
+      the response handle is no longer valid. An available empty body has size zero and a non-NULL data pointer.
 
-      Returns `ERROR_INPUT_INVALID` when no buffered body is available: on the response borrowed by
-      `[[http_on_response_start]]`, or when a content callback was set or delivery stopped at the headers. This also
-      applies to the response borrowed through `[[http_retry_info_get_response]]` when a content callback was set.
+      Returns `ERROR_INPUT_INVALID` with `*data` set to NULL and `*size` to zero when no buffered body is available: on
+      the response borrowed by `[[http_on_response_start]]`, when a content callback was set or delivery stopped at the
+      headers, or when a failed transfer retained no buffered body. Streaming delivery does not also buffer the body.
+
+      On a request-error result, any retained partial buffered body is diagnostic only, not a completed body. Its
+      availability can differ by transport. Already delivered bytes are not rolled back.
     role: getter
     belongs_to: http_response
     parameters:
@@ -73,12 +112,110 @@ functions:
         indirection: 2
         const: true
         kind: OUT_BORROW
-        description: Receives a borrowed pointer to the body.
+        description: Receives a borrowed pointer to the available body, non-NULL even when empty. NULL when unavailable.
       size:
         type: idx
         indirection: 1
         kind: OUT
-        description: Receives the size of the body in bytes.
+        description: Receives the size of the available body in bytes, or zero when unavailable.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_response_get_request_error_type:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-14"]
+    description: |
+      Reads the request error type contained in this result. A completed HTTP response and a successful delivery
+      callback stop have type `HTTP_REQUEST_ERROR_TYPE_NONE`, regardless of HTTP status or body completeness. A returned
+      request or transport failure has a non-NONE type even if status, headers or partial buffered body are available.
+      Those fields are diagnostic only and do not override the error.
+
+      The type is authoritative even when `[[http_response_get_request_error_message]]` returns an empty message. A
+      contained request error is not a failure of this getter. On success, the getter returns `ERROR_NONE` for every
+      request error type. Its `err` slot reports only failures to execute the getter itself.
+    role: getter
+    belongs_to: http_response
+    parameters:
+      response:
+        type: http_response
+        description: The response.
+      type:
+        type: HTTP_REQUEST_ERROR_TYPE
+        indirection: 1
+        kind: OUT
+        description: Receives the request error type, or HTTP_REQUEST_ERROR_TYPE_NONE when no request error is present.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_response_get_request_error_message:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-14"]
+    description: |
+      Borrows the diagnostic message owned by this send result. It remains valid only as long as the response handle,
+      including only until the callback returns for a borrowed callback view. An owned response retains the message
+      after its request and session are destroyed. Do not modify or free it.
+
+      When the request error type is `HTTP_REQUEST_ERROR_TYPE_NONE`, sets `*message` to NULL and `*message_length` to
+      zero. A request failure supplies a non-NULL pointer even when its message is empty, with length zero in that case.
+      Use `[[http_response_get_request_error_type]]`, not message contents, to determine whether a request failed.
+      Diagnostic text is not parsed or interpreted as an exception.
+
+      On success, this getter returns `ERROR_NONE` whether or not a request error is present. Its `err` slot reports
+      only failures to execute the getter itself.
+    role: getter
+    belongs_to: http_response
+    parameters:
+      response:
+        type: http_response
+        description: The response.
+      message:
+        type: char
+        indirection: 2
+        const: true
+        kind: OUT_BORROW
+        description: Receives the borrowed diagnostic message, or NULL when there is no request error.
+      message_length:
+        type: idx
+        indirection: 1
+        kind: OUT
+        description: Receives the length of `*message` in bytes. `*message` is not guaranteed to be null-terminated.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_response_get_retry_stop_reason:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-14"]
+    description: |
+      Reads the HTTP-local retry stop reason for this send. `HTTP_RETRY_STOP_REASON_NONE` means no requested retry was
+      refused, not that the response succeeded or is complete. This does not distinguish a successful delivery callback
+      stop or a retry policy decision not to retry.
+
+      On views borrowed by delivery callbacks, returns `HTTP_RETRY_STOP_REASON_NONE`: retry admission has not yet
+      refused a retry. The final send's retry stop reason is determined only when its HTTP retry loop ends. Caller
+      corrections and outer-loop termination are not reported.
+    role: getter
+    belongs_to: http_response
+    parameters:
+      response:
+        type: http_response
+        description: The response.
+      reason:
+        type: HTTP_RETRY_STOP_REASON
+        indirection: 1
+        kind: OUT
+        description: Receives the HTTP retry stop reason.
       err:
         type: error_info
         indirection: 1
@@ -90,8 +227,8 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-11-24"]
     description: |
-      Destroys an owned response and sets the handle to NULL. Its borrowed headers, header names and values, and body
-      bytes are no longer valid. Passing a null pointer or null handle is a no-op.
+      Destroys an owned response and sets the handle to NULL. Its borrowed headers, header names and values, body bytes
+      and request error message are no longer valid. Passing a null pointer or null handle is a no-op.
 
       Returns `ERROR_INPUT_INVALID` if the response is borrowed. The borrowed handle is left unchanged.
     role: destructor
