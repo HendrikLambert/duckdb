@@ -1167,6 +1167,7 @@ static void LoadInternal(ExtensionLoader &loader) {
 	                                                  FunctionSignature()
 	                                                      .AddPositionalOnly("key_name", LogicalType::VARCHAR)
 	                                                      .AddPositionalOnly("key", LogicalType::VARCHAR));
+	parquet_key_fun.redact_statement = true;
 	loader.RegisterFunction(parquet_key_fun);
 
 	auto &config = DBConfig::GetConfig(db_instance);

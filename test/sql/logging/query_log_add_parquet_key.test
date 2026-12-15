@@ -1,0 +1,36 @@
+# name: test/sql/logging/query_log_add_parquet_key.test
+# description: QueryLog masks the Parquet key pragma without changing the registered key
+# group: [logging]
+
+require parquet
+
+require noforcestorage
+
+statement ok
+SET debug_force_mbedtls_unsafe = true;
+
+statement ok
+CALL enable_logging('QueryLog', storage='memory');
+
+statement ok
+VALUES (7); PRAGMA add_parquet_key('test_key', '01234567' || '89abcdef');
+
+statement ok
+COPY (SELECT 42 AS i) TO '{TEST_DIR}/keyed.parquet' (FORMAT parquet, ENCRYPTION_CONFIG {footer_key: 'test_key'});
+
+statement ok
+CALL disable_logging();
+
+query I
+SELECT i FROM read_parquet('{TEST_DIR}/keyed.parquet', encryption_config={footer_key_value: '0123456789abcdef'});
+----
+42
+
+statement ok
+RESET debug_force_mbedtls_unsafe;
+
+query T
+SELECT message FROM duckdb_logs WHERE type = 'QueryLog' ORDER BY query_id LIMIT 2;
+----
+VALUES (7);
+ PRAGMA [REDACTED];
