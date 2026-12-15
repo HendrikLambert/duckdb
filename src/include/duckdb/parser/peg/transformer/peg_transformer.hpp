@@ -4250,7 +4250,7 @@ public:
 	                                                      vector<unique_ptr<ParsedExpression>> variable_list);
 	static unique_ptr<SQLStatement>
 	TransformPragmaFunction(PEGTransformer &transformer, const Identifier &pragma_name,
-	                        optional<vector<unique_ptr<ParsedExpression>>> pragma_parameters);
+	                        optional<vector<unique_ptr<ParsedExpression>>> pragma_parameters, QueryLocation location);
 	static vector<unique_ptr<ParsedExpression>>
 	TransformPragmaParameters(PEGTransformer &transformer, vector<unique_ptr<ParsedExpression>> expression);
 	static unique_ptr<SQLStatement> TransformPrepareStatement(PEGTransformer &transformer, const Identifier &identifier,

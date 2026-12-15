@@ -94,7 +94,6 @@ SQLStatement:
     - MergeIntoStatement
     - PragmaStatement
     - PragmaAssign
-    - PragmaFunction
     - PrepareStatement
     - ResetStatement
     - ResetTarget
@@ -1795,6 +1794,10 @@ overrides:
   ArrowFullBody:
     type: "ArrowBody"
     by_value: true
+  PragmaFunction:
+    type: "unique_ptr<SQLStatement>"
+    by_value: true
+    pass_location: true
   GenericCopyOptionValue:
     type: "GenericCopyOptionValue"
     by_value: true

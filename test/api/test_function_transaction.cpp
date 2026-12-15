@@ -159,6 +159,36 @@ void TestFunctionTransactions(DuckDB &db) {
 
 } // namespace
 
+TEST_CASE("QueryLog honors pragma registration for every replacement statement", "[api][pragma_redaction]") {
+	DuckDB db(nullptr);
+	Connection con(db);
+	auto replacement = [](ClientContext &, const FunctionParameters &) -> string {
+		return "SET VARIABLE pragma_value = 42; SELECT getvariable('pragma_value')";
+	};
+	InSystemCatalog(con, [&](Catalog &catalog, ClientContext &context) {
+		auto marked = PragmaFunction::PragmaStatement("marked_pragma", replacement);
+		marked.redact_statement = true;
+		CreatePragmaFunctionInfo marked_info(std::move(marked));
+		catalog.CreatePragmaFunction(context, marked_info);
+		CreatePragmaFunctionInfo plain_info(PragmaFunction::PragmaStatement("plain_pragma", replacement));
+		catalog.CreatePragmaFunction(context, plain_info);
+	});
+
+	REQUIRE_NO_FAIL(con.Query("CALL enable_logging('QueryLog', storage='memory')"));
+	auto marked = con.Query("PRAGMA marked_pragma");
+	REQUIRE(CHECK_COLUMN(marked, 0, {Value(42)}));
+	auto plain = con.Query("PRAGMA plain_pragma");
+	REQUIRE(CHECK_COLUMN(plain, 0, {Value(42)}));
+	REQUIRE_NO_FAIL(con.Query("CALL disable_logging()"));
+	auto logs = con.Query("SELECT message FROM duckdb_logs WHERE type = 'QueryLog' "
+	                      "AND message IS DISTINCT FROM 'CALL disable_logging()' ORDER BY query_id");
+	REQUIRE_NO_FAIL(*logs);
+	REQUIRE(logs->RowCount() == 4);
+	REQUIRE(CHECK_COLUMN(logs, 0,
+	                     {Value("[REDACTED]"), Value("[REDACTED]"), Value("SET VARIABLE pragma_value = 42;"),
+	                      Value(" SELECT getvariable('pragma_value')")}));
+}
+
 TEST_CASE("Every function catalog type is covered by the function transaction tests", "[api][function]") {
 	// a new function type must be added here and to the commit and WAL switches
 	std::set<string> tested;

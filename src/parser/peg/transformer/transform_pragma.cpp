@@ -53,10 +53,12 @@ PEGTransformerFactory::TransformPragmaAssign(PEGTransformer &transformer, const 
 
 unique_ptr<SQLStatement>
 PEGTransformerFactory::TransformPragmaFunction(PEGTransformer &transformer, const Identifier &pragma_name,
-                                               optional<vector<unique_ptr<ParsedExpression>>> pragma_parameters) {
+                                               optional<vector<unique_ptr<ParsedExpression>>> pragma_parameters,
+                                               QueryLocation location) {
 	// Rule: PragmaFunction <- PragmaName PragmaParameters?
 	auto result = make_uniq<PragmaStatement>();
 	result->info->name = pragma_name;
+	result->info->body_location = location;
 	if (!pragma_parameters) {
 		return std::move(result);
 	}

@@ -18244,7 +18244,8 @@ PEGTransformerFactory::FinalizePragmaFunctionTrampoline(PEGTransformer &transfor
 	if (process.child_results[0]) {
 		pragma_parameters = process.TakeResult<vector<unique_ptr<ParsedExpression>>>(0);
 	}
-	auto result = TransformPragmaFunction(transformer, pragma_name, std::move(pragma_parameters));
+	auto result = TransformPragmaFunction(transformer, pragma_name, std::move(pragma_parameters),
+	                                      process.parse_result.GetLocation());
 	return transformer.MakeResult<unique_ptr<SQLStatement>>(std::move(result));
 }
 

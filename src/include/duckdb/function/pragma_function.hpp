@@ -81,6 +81,8 @@ public:
 
 public:
 	PragmaType type;
+	//! Redact this pragma and its replacement statements.
+	bool redact_statement = false;
 
 	pragma_query_t query;
 	pragma_function_t function;

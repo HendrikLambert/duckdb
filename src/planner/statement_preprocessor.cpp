@@ -25,12 +25,21 @@ vector<unique_ptr<SQLStatement>> StatementPreprocessor::TryReparsePragma(unique_
 	QueryErrorContext error_context(statement->stmt_location);
 	const auto binder = Binder::CreateBinder(context);
 	const auto bound_info = binder->BindPragma(info, error_context);
+	if (bound_info->function.redact_statement) {
+		statement->redaction.AddSpan(info.body_location);
+	}
 	if (bound_info->function.query) {
 		// Needs reparsing
 		FunctionParameters parameters {bound_info->parameters, bound_info->named_parameters, &bound_info->function};
 		const auto query_to_reparse = bound_info->function.query(context, parameters);
 		Parser parser(context);
 		parser.ParseQuery(query_to_reparse);
+		// Sensitive spans in the original SQL cannot be mapped onto the replacement SQL.
+		if (statement->redaction.redact_statement || !statement->redaction.spans.empty()) {
+			for (auto &replacement : parser.statements) {
+				replacement->redaction.redact_statement = true;
+			}
+		}
 		return std::move(parser.statements);
 	}
 	vector<unique_ptr<SQLStatement>> res;

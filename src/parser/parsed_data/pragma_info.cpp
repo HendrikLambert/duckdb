@@ -5,6 +5,7 @@ namespace duckdb {
 unique_ptr<PragmaInfo> PragmaInfo::Copy() const {
 	auto result = make_uniq<PragmaInfo>();
 	result->name = name;
+	result->body_location = body_location;
 	for (auto &param : parameters) {
 		result->parameters.push_back(param->Copy());
 	}

@@ -9,6 +9,7 @@
 #pragma once
 
 #include "duckdb/common/identifier.hpp"
+#include "duckdb/common/query_location.hpp"
 #include "duckdb/parser/parsed_data/parse_info.hpp"
 #include "duckdb/common/types/value.hpp"
 #include "duckdb/parser/parsed_expression.hpp"
@@ -27,6 +28,8 @@ public:
 
 	//! Name of the PRAGMA statement
 	Identifier name;
+	//! Range of the name and arguments in the original parser input
+	QueryLocation body_location;
 	//! Parameter list (if any)
 	vector<unique_ptr<ParsedExpression>> parameters;
 	//! Named parameter list (if any)
