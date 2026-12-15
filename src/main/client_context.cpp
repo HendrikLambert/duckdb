@@ -581,11 +581,13 @@ unique_ptr<PreparedStatement> ClientContext::PrepareInternal(ClientContextLock &
 	statement = std::move(expanded.statements[0]);
 
 	auto statement_query = statement->query;
+	auto statement_redaction = statement->redaction;
 	// prepare the statement under a generated name - the returned PreparedStatement only refers to that name
 	auto name = "duckdb_prepare_internal_" + UUID::ToString(UUID::GenerateRandomUUID());
 	auto prepare = make_uniq<PrepareStatement>();
 	prepare->name = Identifier(name);
 	prepare->query = statement_query;
+	prepare->redaction = statement_redaction;
 	prepare->stmt_location = statement->stmt_location;
 	prepare->statement = std::move(statement);
 
@@ -596,8 +598,10 @@ unique_ptr<PreparedStatement> ClientContext::PrepareInternal(ClientContextLock &
 	if (entry == client_data->prepared_statements.end()) {
 		throw InternalException("PREPARE succeeded but the prepared statement was not registered");
 	}
+	auto info = GetPreparedStatementInfo(*entry->second);
+	info.redaction = std::move(statement_redaction);
 	return make_uniq<PreparedStatement>(shared_from_this(), std::move(name), std::move(statement_query),
-	                                    GetPreparedStatementInfo(*entry->second));
+	                                    std::move(info));
 }
 
 void ClientContext::RemovePreparedStatement(const string &name) {

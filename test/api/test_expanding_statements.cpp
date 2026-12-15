@@ -1077,6 +1077,31 @@ TEST_CASE("The query log records each statement of a group", "[api][expanding_st
 	        2);
 }
 
+TEST_CASE("Native prepare and execute preserve QueryLog redaction", "[api][statement_redaction]") {
+	DuckDB db(nullptr);
+	Connection con(db);
+	string sql, expected;
+	SECTION("sensitive operands") {
+		sql = "CREATE OR REPLACE TEMP SECRET demo (TYPE HTTP, BEARER_TOKEN 'demo-only')";
+		expected = "CREATE OR REPLACE TEMP SECRET demo (TYPE [REDACTED], BEARER_TOKEN [REDACTED])";
+	}
+	SECTION("a rewritten pragma logs its execution SQL") {
+		sql = "PRAGMA version";
+		expected = "SELECT * FROM pragma_version();";
+	}
+	REQUIRE_NO_FAIL(con.Query("CALL enable_logging('QueryLog', storage='memory')"));
+	auto prepared = con.Prepare(sql);
+	REQUIRE(!prepared->HasError());
+	REQUIRE_NO_FAIL(prepared->Execute());
+	REQUIRE_NO_FAIL(prepared->Execute());
+	REQUIRE_NO_FAIL(con.Query("CALL disable_logging()"));
+	auto rows =
+	    con.Query("SELECT message FROM duckdb_logs WHERE type = 'QueryLog' AND message != 'CALL disable_logging()'");
+	REQUIRE_NO_FAIL(*rows);
+	REQUIRE(rows->RowCount() == 3);
+	REQUIRE(CHECK_COLUMN(rows, 0, {expected, expected, expected}));
+}
+
 TEST_CASE("max_execution_time bounds the whole group", "[api][expanding_statements]") {
 	DuckDB db(nullptr);
 	Connection con(db);

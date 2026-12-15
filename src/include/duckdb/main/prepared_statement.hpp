@@ -18,12 +18,12 @@
 #include "duckdb/common/error_data.hpp"
 #include "duckdb/common/case_insensitive_map.hpp"
 #include "duckdb/common/string_util.hpp"
+#include "duckdb/parser/sql_statement.hpp"
 #include "duckdb/planner/expression/bound_parameter_data.hpp"
 
 namespace duckdb {
 class LogicalOperator;
 class ClientContext;
-class SQLStatement;
 
 //! The metadata of a prepared statement, as it was prepared
 struct PreparedStatementInfo {
@@ -39,6 +39,8 @@ struct PreparedStatementInfo {
 	identifier_map_t<idx_t> named_param_map;
 	//! The expected type of each parameter whose type could be resolved when preparing
 	identifier_map_t<LogicalType> parameter_types;
+	//! Redaction metadata for the query text on the named handle
+	StatementRedaction redaction;
 };
 
 //! A handle to a prepared statement that lives in the client context. The statement itself is prepared through
