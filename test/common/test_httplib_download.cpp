@@ -11,7 +11,7 @@
 
 namespace duckdb {
 
-TEST_CASE("Built-in HTTP client downloads responses larger than 100 MiB", "[httplib]") {
+TEST_CASE("Built-in HTTP client downloads responses", "[httplib]") {
 	DBConfig config;
 	config.options.load_extensions = false;
 	DuckDB db(nullptr, &config);
@@ -56,6 +56,11 @@ TEST_CASE("Built-in HTTP client downloads responses larger than 100 MiB", "[http
 	SECTION("204 delivers headers without a body") {
 		response_length = 0;
 		use_callbacks = true;
+		no_content = true;
+	}
+	SECTION("Content-only callback, 204 No Content") {
+		response_length = 0;
+		stream_content = true;
 		no_content = true;
 	}
 
@@ -107,6 +112,7 @@ TEST_CASE("Built-in HTTP client downloads responses larger than 100 MiB", "[http
 	request.error_policy = HTTPErrorPolicy::RETURN_ERRORS;
 	const auto expected_status = no_content ? HTTPStatusCode::NoContent_204 : HTTPStatusCode::OK_200;
 	idx_t response_calls = 0;
+	idx_t content_calls = 0;
 	optional_ptr<const HTTPResponse> delivered_response;
 	string content;
 	if (use_callbacks) {
@@ -125,6 +131,7 @@ TEST_CASE("Built-in HTTP client downloads responses larger than 100 MiB", "[http
 	}
 	if (stream_content) {
 		request.response_content_handler = [&](const_data_ptr_t data, idx_t size) {
+			content_calls++;
 			CHECK(response_calls == (use_callbacks ? 1 : 0));
 			content.append(const_char_ptr_cast(data), size);
 			return HTTPResponseAction::CONTINUE;
@@ -154,6 +161,10 @@ TEST_CASE("Built-in HTTP client downloads responses larger than 100 MiB", "[http
 		const auto &body = stream_content ? content : response->body;
 		CHECK(body.size() == response_length);
 		CHECK(body.find_first_not_of('x') == string::npos);
+		if (no_content) {
+			CHECK(response->body.empty());
+			CHECK(content_calls == 0);
+		}
 	}
 }
 
