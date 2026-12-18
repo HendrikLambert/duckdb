@@ -2,6 +2,8 @@
 
 #include <utility>
 #include "duckdb/common/string_util.hpp"
+#include "duckdb/parser/expression/columnref_expression.hpp"
+#include "duckdb/parser/expression/comparison_expression.hpp"
 #include "duckdb/parser/keyword_helper.hpp"
 #include "duckdb/common/exception.hpp"
 #include "duckdb/common/types/hash.hpp"
@@ -218,6 +220,22 @@ unique_ptr<ParsedExpression> FunctionExpression::Deserialize(Deserializer &deser
 	}
 
 	return std::move(result);
+}
+
+optional_ptr<const Identifier> FunctionArgument::GetUnqualifiedEqualityName() const {
+	auto &expr = GetExpression();
+	if (expr.GetExpressionType() != ExpressionType::COMPARE_EQUAL) {
+		return nullptr;
+	}
+	auto &left = expr.Cast<ComparisonExpression>().Left();
+	if (left.GetExpressionType() != ExpressionType::COLUMN_REF) {
+		return nullptr;
+	}
+	auto &column = left.Cast<ColumnRefExpression>();
+	if (column.IsQualified()) {
+		return nullptr;
+	}
+	return column.GetColumnName();
 }
 
 hash_t FunctionArgument::Hash() const {

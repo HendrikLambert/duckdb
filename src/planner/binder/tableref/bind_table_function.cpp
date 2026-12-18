@@ -1,7 +1,6 @@
 #include "duckdb/catalog/catalog.hpp"
 #include "duckdb/catalog/catalog_entry/table_macro_catalog_entry.hpp"
 #include "duckdb/function/builtin_function_lookup.hpp"
-#include "duckdb/parser/expression/columnref_expression.hpp"
 #include "duckdb/parser/expression/comparison_expression.hpp"
 #include "duckdb/parser/expression/function_expression.hpp"
 #include "duckdb/parser/expression/subquery_expression.hpp"
@@ -34,9 +33,7 @@ static bool NamedArgumentShaped(const FunctionArgument &argument) {
 		return false;
 	}
 	if (expression.GetExpressionType() == ExpressionType::COMPARE_EQUAL) {
-		auto &comparison = expression.Cast<ComparisonExpression>();
-		return comparison.Left().GetExpressionType() == ExpressionType::COLUMN_REF &&
-		       !comparison.Left().Cast<ColumnRefExpression>().IsQualified();
+		return argument.GetUnqualifiedEqualityName();
 	}
 	return expression.HasAlias();
 }
@@ -138,14 +135,9 @@ bool Binder::BindTableFunctionParameters(TableFunctionCatalogEntry &table_functi
 
 		// Explicit argument names take precedence over the legacy name = expression form.
 		if (!parameter_name.IsSet() && child->GetExpressionType() == ExpressionType::COMPARE_EQUAL) {
-			// comparison, check if the LHS is a columnref
-			auto &comp = child->Cast<ComparisonExpression>();
-			if (comp.Left().GetExpressionType() == ExpressionType::COLUMN_REF) {
-				auto &colref = comp.Left().Cast<ColumnRefExpression>();
-				if (!colref.IsQualified()) {
-					parameter_name = colref.GetColumnName();
-					child = std::move(comp.RightMutable());
-				}
+			if (auto name = argument.GetUnqualifiedEqualityName()) {
+				parameter_name = *name;
+				child = std::move(child->Cast<ComparisonExpression>().RightMutable());
 			}
 		} else if (!parameter_name.IsSet() && child->HasAlias() &&
 		           !(bind_type == TableFunctionBindType::TABLE_IN_OUT_FUNCTION &&
