@@ -23,6 +23,18 @@ rules:
     init: InitializeUnpivotStatementTrampoline
     finalize: FinalizeUnpivotStatementTrampoline
 
+  StructField:
+    mode: manual_finalize
+    finalize: FinalizeStructFieldTrampoline
+
+  NamedFunctionArgument:
+    mode: manual_finalize
+    finalize: FinalizeNamedFunctionArgumentTrampoline
+
+  ComparisonExpression:
+    mode: manual_finalize
+    finalize: FinalizeComparisonExpressionTrampoline
+
   Expression:
     mode: forward
 

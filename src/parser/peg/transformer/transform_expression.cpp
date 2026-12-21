@@ -708,13 +708,10 @@ PEGTransformerFactory::TransformStructExpression(PEGTransformer &transformer,
 	return make_uniq<FunctionExpression>("struct_pack", std::move(fields));
 }
 
-FunctionArgument PEGTransformerFactory::TransformStructField(PEGTransformer &transformer,
-                                                             const Identifier &col_id_or_string,
-                                                             unique_ptr<ParsedExpression> expression) {
-	auto alias = col_id_or_string.GetIdentifierName();
-	expression->SetAlias(Identifier(alias));
-
-	return FunctionArgument(Identifier(std::move(alias)), std::move(expression));
+arena_ptr<TransformResultValue>
+PEGTransformerFactory::FinalizeStructFieldTrampoline(PEGTransformer &transformer, GeneratedTransformProcess &process) {
+	// Both rules match a name, a separator and the complete value expression.
+	return FinalizeNamedFunctionArgumentTrampoline(transformer, process);
 }
 
 vector<unique_ptr<ParsedExpression>>
@@ -1008,21 +1005,27 @@ PEGTransformerFactory::TransformIsDistinctFromExpression(PEGTransformer &transfo
 	return expr;
 }
 
-unique_ptr<ParsedExpression> PEGTransformerFactory::TransformComparisonExpression(
-    PEGTransformer &transformer, unique_ptr<ParsedExpression> between_in_like_expression,
-    optional<vector<ComparisonExpressionTail>> comparison_expression_tail) {
-	auto expr = std::move(between_in_like_expression);
-	if (!comparison_expression_tail) {
-		return expr;
+arena_ptr<TransformResultValue>
+PEGTransformerFactory::FinalizeComparisonExpressionTrampoline(PEGTransformer &transformer,
+                                                              GeneratedTransformProcess &process) {
+	auto left = process.TakeResult<unique_ptr<ParsedExpression>>(0);
+	if (process.child_results.size() == 1) {
+		return transformer.MakeResult<unique_ptr<ParsedExpression>>(std::move(left));
 	}
-	if (comparison_expression_tail->size() > 1) {
+	if (process.child_results.size() > 2) {
 		throw ParserException("Chained comparisons are not supported, use AND to combine comparisons");
 	}
-	auto cmp_depth_guard = transformer.StackCheck(comparison_expression_tail->size());
-	for (auto &comparison_expr : *comparison_expression_tail) {
-		expr = ApplyComparisonTail(std::move(expr), std::move(comparison_expr));
+	auto cmp_depth_guard = transformer.StackCheck(1);
+	auto tail = process.TakeResult<ComparisonExpressionTail>(1);
+	auto comparison =
+	    make_uniq<ComparisonExpression>(tail.comparison_type, std::move(left), std::move(tail.expression));
+	if (tail.comparison_type == ExpressionType::COMPARE_EQUAL) {
+		// The comparison tail matches the operator followed by the entire right operand.
+		auto &tails = process.parse_result.Cast<ListParseResult>().Child<OptionalParseResult>(1);
+		auto &tail_match = tails.GetResult().Cast<RepeatParseResult>().Child<ListParseResult>(0);
+		comparison->right_location = tail_match.GetChild(1).GetLocation();
 	}
-	return expr;
+	return transformer.MakeResult<unique_ptr<ParsedExpression>>(std::move(comparison));
 }
 
 IsDistinctFromTail

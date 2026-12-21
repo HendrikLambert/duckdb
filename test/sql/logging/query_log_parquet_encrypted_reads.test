@@ -1,0 +1,39 @@
+# name: test/sql/logging/query_log_parquet_encrypted_reads.test
+# description: QueryLog masks encryption inputs for successful Parquet reads
+# group: [logging]
+
+require parquet
+
+require noforcestorage
+
+statement ok
+SET debug_force_mbedtls_unsafe = true;
+
+statement ok
+COPY (SELECT 42 AS i) TO '{TEST_DIR}/named_inputs.parquet' (FORMAT parquet, ENCRYPTION_CONFIG {footer_key_value: '0123456789abcdef'});
+
+statement ok
+CALL enable_logging('QueryLog', storage='memory');
+
+query I
+SELECT i FROM read_parquet('{TEST_DIR}/named_inputs.parquet', Encryption_Config = ({footer_key_value: '01234567' || '89abcdef'}));
+----
+42
+
+query I
+SELECT i FROM read_parquet([{'filename':'{TEST_DIR}/named_inputs.parquet','encryption_key':('01234567' || '89abcdef')::VARCHAR}]);
+----
+42
+
+statement ok
+CALL disable_logging();
+
+statement ok
+RESET debug_force_mbedtls_unsafe;
+
+query T
+SELECT message FROM duckdb_logs WHERE type = 'QueryLog' ORDER BY query_id;
+----
+SELECT i FROM read_parquet('{TEST_DIR}/named_inputs.parquet', Encryption_Config = [REDACTED]);
+SELECT i FROM read_parquet([{'filename':'{TEST_DIR}/named_inputs.parquet','encryption_key':[REDACTED]}]);
+CALL disable_logging();

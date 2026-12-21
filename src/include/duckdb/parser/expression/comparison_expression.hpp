@@ -21,6 +21,9 @@ public:
 	DUCKDB_API ComparisonExpression(ExpressionType type, unique_ptr<ParsedExpression> left,
 	                                unique_ptr<ParsedExpression> right);
 
+	//! Full source of the right operand, used when an equality names a function argument
+	QueryLocation right_location;
+
 public:
 	const ParsedExpression &Left() const {
 		return *left;
@@ -34,11 +37,19 @@ public:
 	unique_ptr<ParsedExpression> &RightMutable() {
 		return right;
 	}
+
 	string ToString() const override;
 
 	bool Equals(const ParsedExpression &other) const override;
 
 	unique_ptr<ParsedExpression> Copy() const override;
+
+	using ParsedExpression::CopyBase;
+
+	void CopyBase(const ComparisonExpression &other) {
+		ParsedExpression::CopyBase(other);
+		right_location = other.right_location;
+	}
 
 	void Serialize(Serializer &serializer) const override;
 	static unique_ptr<ParsedExpression> Deserialize(Deserializer &deserializer);

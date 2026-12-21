@@ -3688,8 +3688,6 @@ public:
 	                               optional<vector<unique_ptr<ParsedExpression>>> expression);
 	static unique_ptr<ParsedExpression> TransformStructExpression(PEGTransformer &transformer,
 	                                                              optional<vector<FunctionArgument>> struct_field);
-	static FunctionArgument TransformStructField(PEGTransformer &transformer, const Identifier &col_id_or_string,
-	                                             unique_ptr<ParsedExpression> expression);
 	static unique_ptr<ParsedExpression>
 	TransformMapExpression(PEGTransformer &transformer, vector<unique_ptr<ParsedExpression>> map_struct_expression);
 	static vector<unique_ptr<ParsedExpression>>
@@ -3783,9 +3781,6 @@ public:
 	                                                      const ExpressionType &is_distinct_from_op,
 	                                                      unique_ptr<ParsedExpression> comparison_expression);
 	static ExpressionType TransformIsDistinctFromOp(PEGTransformer &transformer, const bool &has_result);
-	static unique_ptr<ParsedExpression>
-	TransformComparisonExpression(PEGTransformer &transformer, unique_ptr<ParsedExpression> between_in_like_expression,
-	                              optional<vector<ComparisonExpressionTail>> comparison_expression_tail);
 	static ComparisonExpressionTail TransformComparisonExpressionTail(PEGTransformer &transformer,
 	                                                                  const ExpressionType &comparison_operator,
 	                                                                  unique_ptr<ParsedExpression> comparison_operand);
@@ -4416,9 +4411,6 @@ public:
 	                                                               const Identifier &table_function_name);
 	static vector<FunctionArgument>
 	TransformTableFunctionArguments(PEGTransformer &transformer, optional<vector<FunctionArgument>> function_argument);
-	static FunctionArgument TransformNamedFunctionArgument(PEGTransformer &transformer,
-	                                                       const Identifier &type_func_name,
-	                                                       unique_ptr<ParsedExpression> expression);
 	static FunctionArgument TransformPositionalFunctionArgument(PEGTransformer &transformer,
 	                                                            unique_ptr<ParsedExpression> expression);
 	static MacroParameter TransformNamedParameter(PEGTransformer &transformer, const Identifier &type_func_name,

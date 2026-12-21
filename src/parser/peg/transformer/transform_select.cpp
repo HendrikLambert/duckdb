@@ -1,5 +1,6 @@
 #include "duckdb/common/enum_util.hpp"
 #include "duckdb/parser/expression/columnref_expression.hpp"
+#include "duckdb/parser/expression/comparison_expression.hpp"
 #include "duckdb/parser/expression/star_expression.hpp"
 #include "duckdb/parser/result_modifier.hpp"
 #include "duckdb/common/string_util.hpp"
@@ -338,16 +339,31 @@ PEGTransformerFactory::FinalizeSimpleSelectTrampoline(PEGTransformer &transforme
 	return transformer.MakeResult<unique_ptr<SelectStatement>>(std::move(select_statement));
 }
 
-FunctionArgument PEGTransformerFactory::TransformNamedFunctionArgument(PEGTransformer &transformer,
-                                                                       const Identifier &type_func_name,
-                                                                       unique_ptr<ParsedExpression> expression) {
-	expression->SetAlias(type_func_name);
-	return FunctionArgument(type_func_name, std::move(expression));
+static void RedactNamedValue(PEGTransformer &transformer, const Identifier &name, QueryLocation value_location) {
+	if (name == "encryption_key" || name == "encryption_config") {
+		transformer.redaction.AddSpan(value_location);
+	}
+}
+
+arena_ptr<TransformResultValue>
+PEGTransformerFactory::FinalizeNamedFunctionArgumentTrampoline(PEGTransformer &transformer,
+                                                               GeneratedTransformProcess &process) {
+	auto name = process.TakeResult<Identifier>(0);
+	auto expression = process.TakeResult<unique_ptr<ParsedExpression>>(1);
+	RedactNamedValue(transformer, name, process.parse_result.Cast<ListParseResult>().GetChild(2).GetLocation());
+	expression->SetAlias(name);
+	return transformer.MakeResult<FunctionArgument>(FunctionArgument(std::move(name), std::move(expression)));
 }
 
 FunctionArgument PEGTransformerFactory::TransformPositionalFunctionArgument(PEGTransformer &transformer,
                                                                             unique_ptr<ParsedExpression> expression) {
-	return FunctionArgument(std::move(expression));
+	FunctionArgument argument(std::move(expression));
+	// Table functions also accept an unqualified name = value as a named argument.
+	if (auto name = argument.GetUnqualifiedEqualityName()) {
+		auto &comparison = argument.GetExpression().Cast<ComparisonExpression>();
+		RedactNamedValue(transformer, *name, comparison.right_location);
+	}
+	return argument;
 }
 
 MacroParameter PEGTransformerFactory::TransformNamedParameter(PEGTransformer &transformer,

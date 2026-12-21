@@ -15003,14 +15003,6 @@ PEGTransformerFactory::FinalizeStructExpressionTrampoline(PEGTransformer &transf
 }
 
 arena_ptr<TransformResultValue>
-PEGTransformerFactory::FinalizeStructFieldTrampoline(PEGTransformer &transformer, GeneratedTransformProcess &process) {
-	auto col_id_or_string = process.TakeResult<Identifier>(0);
-	auto expression = process.TakeResult<unique_ptr<ParsedExpression>>(1);
-	auto result = TransformStructField(transformer, col_id_or_string, std::move(expression));
-	return transformer.MakeResult<FunctionArgument>(std::move(result));
-}
-
-arena_ptr<TransformResultValue>
 PEGTransformerFactory::FinalizeMapExpressionTrampoline(PEGTransformer &transformer,
                                                        GeneratedTransformProcess &process) {
 	auto map_struct_expression = process.TakeResult<vector<unique_ptr<ParsedExpression>>>(0);
@@ -15525,32 +15517,6 @@ PEGTransformerFactory::FinalizeIsDistinctFromOpTrampoline(PEGTransformer &transf
 	has_result = has_result_opt.HasResult();
 	auto result = TransformIsDistinctFromOp(transformer, has_result);
 	return transformer.MakeResult<ExpressionType>(result);
-}
-
-arena_ptr<TransformResultValue>
-PEGTransformerFactory::FinalizeComparisonExpressionTrampoline(PEGTransformer &transformer,
-                                                              GeneratedTransformProcess &process) {
-	auto &list_pr = process.parse_result.Cast<ListParseResult>();
-	idx_t dynamic_child_count = 0;
-	auto &dynamic_repeat_opt = list_pr.GetChild(1).Cast<OptionalParseResult>();
-	if (dynamic_repeat_opt.HasResult()) {
-		auto &dynamic_repeat_pr = dynamic_repeat_opt.GetResult().Cast<RepeatParseResult>();
-		auto dynamic_repeat_children = dynamic_repeat_pr.GetChildren();
-		dynamic_child_count = dynamic_repeat_children.size();
-	}
-	auto between_in_like_expression = process.TakeResult<unique_ptr<ParsedExpression>>(0);
-	optional<vector<ComparisonExpressionTail>> comparison_expression_tail {};
-	if (dynamic_child_count > 0) {
-		vector<ComparisonExpressionTail> comparison_expression_tail_value;
-		comparison_expression_tail_value.reserve(dynamic_child_count);
-		for (idx_t i = 1; i < 1 + dynamic_child_count; i++) {
-			comparison_expression_tail_value.push_back(process.TakeResult<ComparisonExpressionTail>(i));
-		}
-		comparison_expression_tail = std::move(comparison_expression_tail_value);
-	}
-	auto result = TransformComparisonExpression(transformer, std::move(between_in_like_expression),
-	                                            std::move(comparison_expression_tail));
-	return transformer.MakeResult<unique_ptr<ParsedExpression>>(std::move(result));
 }
 
 arena_ptr<TransformResultValue>
@@ -19088,15 +19054,6 @@ PEGTransformerFactory::FinalizeTableFunctionArgumentsTrampoline(PEGTransformer &
 	}
 	auto result = TransformTableFunctionArguments(transformer, std::move(function_argument));
 	return transformer.MakeResult<vector<FunctionArgument>>(std::move(result));
-}
-
-arena_ptr<TransformResultValue>
-PEGTransformerFactory::FinalizeNamedFunctionArgumentTrampoline(PEGTransformer &transformer,
-                                                               GeneratedTransformProcess &process) {
-	auto type_func_name = process.TakeResult<Identifier>(0);
-	auto expression = process.TakeResult<unique_ptr<ParsedExpression>>(1);
-	auto result = TransformNamedFunctionArgument(transformer, type_func_name, std::move(expression));
-	return transformer.MakeResult<FunctionArgument>(std::move(result));
 }
 
 arena_ptr<TransformResultValue>
