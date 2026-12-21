@@ -780,6 +780,7 @@ public:
 	static void AddPivotEntry(PEGTransformer &transformer, string enum_name, unique_ptr<SelectNode> base,
 	                          unique_ptr<ParsedExpression> column, unique_ptr<QueryNode> subquery, bool has_parameters);
 	static Value GetConstantExpressionValue(unique_ptr<ParsedExpression> &expr);
+	static void RedactAttachOptions(PEGTransformer &transformer, const vector<GenericCopyOption> &options);
 	static void SplitGenericOptions(const vector<GenericCopyOption> &options_in,
 	                                case_insensitive_map_t<unique_ptr<ParsedExpression>> &parsed_options,
 	                                unordered_map<string, Value> &options, const char *statement_name);

@@ -20,6 +20,7 @@ unique_ptr<ConnectInfo> PEGTransformerFactory::TransformStringSessionTarget(
 	if (!generic_copy_option_list) {
 		return result;
 	}
+	RedactAttachOptions(transformer, *generic_copy_option_list);
 	SplitGenericOptions(*generic_copy_option_list, result->parsed_options, result->options, "CONNECT");
 	return result;
 }
