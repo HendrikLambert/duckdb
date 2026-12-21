@@ -6,6 +6,7 @@
 #include "duckdb/parser/statement/copy_statement.hpp"
 #include "duckdb/parser/statement/pragma_statement.hpp"
 #include "duckdb/parser/peg/transformer/peg_transformer.hpp"
+#include "duckdb/parser/peg/transformer/query_redaction.hpp"
 
 namespace duckdb {
 
@@ -222,11 +223,7 @@ GenericCopyOption PEGTransformerFactory::TransformCopyLegacyOption(PEGTransforme
 vector<GenericCopyOption>
 PEGTransformerFactory::TransformCopyOptions(PEGTransformer &transformer, const bool &has_result,
                                             const vector<GenericCopyOption> &copy_option_list) {
-	for (const auto &option : copy_option_list) {
-		if (option.name == "encryption_config") {
-			transformer.redaction.AddSpan(option.value_location);
-		}
-	}
+	QueryRedaction::CopyOptions(transformer.redaction, copy_option_list);
 	return copy_option_list;
 }
 

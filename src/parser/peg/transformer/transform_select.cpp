@@ -12,6 +12,7 @@
 #include "duckdb/parser/peg/ast/table_alias.hpp"
 #include "duckdb/parser/tableref/showref.hpp"
 #include "duckdb/parser/peg/transformer/peg_transformer.hpp"
+#include "duckdb/parser/peg/transformer/query_redaction.hpp"
 #include "duckdb/parser/tableref/emptytableref.hpp"
 #include "duckdb/parser/query_node/select_node.hpp"
 #include "duckdb/parser/tableref/joinref.hpp"
@@ -339,18 +340,13 @@ PEGTransformerFactory::FinalizeSimpleSelectTrampoline(PEGTransformer &transforme
 	return transformer.MakeResult<unique_ptr<SelectStatement>>(std::move(select_statement));
 }
 
-static void RedactNamedValue(PEGTransformer &transformer, const Identifier &name, QueryLocation value_location) {
-	if (name == "encryption_key" || name == "encryption_config") {
-		transformer.redaction.AddSpan(value_location);
-	}
-}
-
 arena_ptr<TransformResultValue>
 PEGTransformerFactory::FinalizeNamedFunctionArgumentTrampoline(PEGTransformer &transformer,
                                                                GeneratedTransformProcess &process) {
 	auto name = process.TakeResult<Identifier>(0);
 	auto expression = process.TakeResult<unique_ptr<ParsedExpression>>(1);
-	RedactNamedValue(transformer, name, process.parse_result.Cast<ListParseResult>().GetChild(2).GetLocation());
+	QueryRedaction::NamedValue(transformer.redaction, name,
+	                           process.parse_result.Cast<ListParseResult>().GetChild(2).GetLocation());
 	expression->SetAlias(name);
 	return transformer.MakeResult<FunctionArgument>(FunctionArgument(std::move(name), std::move(expression)));
 }
@@ -361,7 +357,7 @@ FunctionArgument PEGTransformerFactory::TransformPositionalFunctionArgument(PEGT
 	// Table functions also accept an unqualified name = value as a named argument.
 	if (auto name = argument.GetUnqualifiedEqualityName()) {
 		auto &comparison = argument.GetExpression().Cast<ComparisonExpression>();
-		RedactNamedValue(transformer, *name, comparison.right_location);
+		QueryRedaction::NamedValue(transformer.redaction, *name, comparison.right_location);
 	}
 	return argument;
 }

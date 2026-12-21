@@ -1,21 +1,9 @@
-#include "duckdb/common/static_string_table.hpp"
 #include "duckdb/parser/peg/ast/generic_copy_option.hpp"
 #include "duckdb/parser/statement/attach_statement.hpp"
 #include "duckdb/parser/peg/transformer/peg_transformer.hpp"
+#include "duckdb/parser/peg/transformer/query_redaction.hpp"
 
 namespace duckdb {
-
-void PEGTransformerFactory::RedactAttachOptions(PEGTransformer &transformer, const vector<GenericCopyOption> &options) {
-	static constexpr const char *const CREDENTIAL_OPTIONS[] = {"encryption_key", "client_secret", "token",
-	                                                           "refresh_token",  "credential",    "extra_http_headers",
-	                                                           "api_key",        "bearer_token"};
-	const StaticStringSet credential_options(CREDENTIAL_OPTIONS);
-	for (const auto &option : options) {
-		if (credential_options.Contains(option.name)) {
-			transformer.redaction.AddSpan(option.value_location);
-		}
-	}
-}
 
 unique_ptr<SQLStatement> PEGTransformerFactory::TransformAttachStatement(
     PEGTransformer &transformer, const optional<bool> &or_replace, const optional<bool> &if_not_exists,
@@ -45,7 +33,7 @@ unique_ptr<SQLStatement> PEGTransformerFactory::TransformAttachStatement(
 		return std::move(result);
 	}
 
-	RedactAttachOptions(transformer, *attach_options);
+	QueryRedaction::AttachOptions(transformer.redaction, *attach_options);
 	auto &attach_info = *result->info;
 	SplitGenericOptions(*attach_options, attach_info.parsed_options, attach_info.options, "ATTACH");
 	return std::move(result);

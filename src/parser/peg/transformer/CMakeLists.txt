@@ -3,6 +3,7 @@ add_library_unity(
   OBJECT
   peg_transformer.cpp
   peg_transformer_factory.cpp
+  query_redaction.cpp
   transform_generated_trampoline.cpp
   transform_frame_plan.cpp
   transform_alter.cpp

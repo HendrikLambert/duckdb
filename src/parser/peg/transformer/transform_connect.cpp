@@ -1,5 +1,6 @@
 #include "duckdb/parser/peg/ast/generic_copy_option.hpp"
 #include "duckdb/parser/peg/transformer/peg_transformer.hpp"
+#include "duckdb/parser/peg/transformer/query_redaction.hpp"
 #include "duckdb/parser/statement/connect_statement.hpp"
 #include "duckdb/parser/statement/disconnect_statement.hpp"
 
@@ -20,7 +21,7 @@ unique_ptr<ConnectInfo> PEGTransformerFactory::TransformStringSessionTarget(
 	if (!generic_copy_option_list) {
 		return result;
 	}
-	RedactAttachOptions(transformer, *generic_copy_option_list);
+	QueryRedaction::AttachOptions(transformer.redaction, *generic_copy_option_list);
 	SplitGenericOptions(*generic_copy_option_list, result->parsed_options, result->options, "CONNECT");
 	return result;
 }

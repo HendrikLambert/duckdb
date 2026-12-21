@@ -1,6 +1,7 @@
 #include "duckdb/parser/parsed_data/create_secret_info.hpp"
 #include "duckdb/parser/expression/columnref_expression.hpp"
 #include "duckdb/parser/peg/transformer/peg_transformer.hpp"
+#include "duckdb/parser/peg/transformer/query_redaction.hpp"
 
 namespace duckdb {
 
@@ -28,8 +29,8 @@ unique_ptr<CreateStatement> PEGTransformerFactory::TransformCreateSecretStmt(
 		VerifyNonEmptyName(*secret_storage_specifier, "secret storage");
 		info->storage_type = Identifier(StringUtil::Lower(secret_storage_specifier->GetIdentifierName()));
 	}
+	QueryRedaction::SecretOptions(transformer.redaction, generic_copy_option_list);
 	for (const auto &option : generic_copy_option_list) {
-		transformer.redaction.AddSpan(option.value_location);
 		auto lower_name = StringUtil::Lower(option.name.GetIdentifierName());
 		if (lower_name == "scope") {
 			info->scope = option.GetFirstChildOrExpression();

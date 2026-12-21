@@ -2,6 +2,7 @@
 #include "duckdb/parser/statement/export_statement.hpp"
 #include "duckdb/parser/statement/pragma_statement.hpp"
 #include "duckdb/parser/peg/transformer/peg_transformer.hpp"
+#include "duckdb/parser/peg/transformer/query_redaction.hpp"
 
 namespace duckdb {
 
@@ -15,10 +16,8 @@ PEGTransformerFactory::TransformExportStatement(PEGTransformer &transformer, con
 	info->is_from = false;
 
 	if (export_options) {
+		QueryRedaction::CopyOptions(transformer.redaction, *export_options);
 		for (const auto &option : *export_options) {
-			if (option.name == "encryption_config") {
-				transformer.redaction.AddSpan(option.value_location);
-			}
 			if (option.name == "format") {
 				if (option.expression) {
 					throw ParserException(
