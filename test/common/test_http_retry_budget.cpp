@@ -33,10 +33,57 @@ TEST_CASE("HTTP response success is derived from status and request errors", "[h
 	const auto error_type =
 	    GENERATE(HTTPRequestErrorType::UNKNOWN, HTTPRequestErrorType::TIMEOUT, HTTPRequestErrorType::CONNECT,
 	             HTTPRequestErrorType::TLS, HTTPRequestErrorType::TRANSPORT);
-	response.request_error = {error_type, string()};
+	response.request_error_type = error_type;
 	CHECK_FALSE(response.Success());
-	response.request_error = {};
+	response.request_error_type = HTTPRequestErrorType::NONE;
 	CHECK(response.Success() == success);
+}
+
+TEST_CASE("HTTP response diagnostics fall back without changing success or retry decisions", "[http]") {
+	HTTPResponse response(HTTPStatusCode::OK_200);
+	CHECK(response.GetDiagnostic() == "OK");
+	response.message = "custom server diagnostic";
+	CHECK(response.GetDiagnostic() == "custom server diagnostic");
+	CHECK(response.Success());
+	CHECK_FALSE(response.ShouldRetry());
+
+	response.request_error_type = HTTPRequestErrorType::TRANSPORT;
+	response.message = "incomplete response";
+	CHECK(response.GetDiagnostic() == "TRANSPORT: incomplete response");
+	response.message.clear();
+	CHECK(response.GetDiagnostic() == "TRANSPORT");
+	CHECK(response.HasRequestError());
+	CHECK_FALSE(response.Success());
+	CHECK(response.ShouldRetry());
+}
+
+TEST_CASE("HTTP finalization preserves completed diagnostics and replaces failed ones", "[http]") {
+	HTTPUtil http_util;
+	HTTPParams params(http_util);
+	GetRequestInfo request("http://example.com/file", HTTPHeaders(), params);
+	auto response = make_uniq<HTTPResponse>(HTTPStatusCode::OK_200);
+	response->message = "custom server diagnostic";
+	REQUIRE(request.OnResponseHeaders(std::move(response)));
+	SECTION("Completion retains the server diagnostic") {
+		response = request.FinalizeResponse();
+		CHECK(response->message == "custom server diagnostic");
+		CHECK(response->Success());
+	}
+	SECTION("Failure replaces the server diagnostic, even without failure text") {
+		const string error_message = GENERATE("", "incomplete response");
+		response = request.FinalizeResponse(HTTPRequestErrorType::TRANSPORT, error_message);
+		CHECK(response->request_error_type == HTTPRequestErrorType::TRANSPORT);
+		CHECK(response->message == error_message);
+		CHECK_FALSE(response->Success());
+	}
+	SECTION("Failure text without a failure category is rejected") {
+		REQUIRE_THROWS_WITH(request.FinalizeResponse(HTTPRequestErrorType::NONE, "incomplete response"),
+		                    Catch::Contains("HTTP request errors require a non-NONE error type"));
+		return;
+	}
+	REQUIRE(response);
+	CHECK(response->status == HTTPStatusCode::OK_200);
+	CHECK(response->url == request.url);
 }
 
 TEST_CASE("HTTP retry back-off uses full jitter with a cap", "[http]") {
@@ -499,7 +546,8 @@ TEST_CASE("HTTP request failures respect the error policy", "[http]") {
 		attempts++;
 		auto response = MakeResponse(status);
 		if (request_error) {
-			response->request_error = {HTTPRequestErrorType::TIMEOUT, "incomplete response"};
+			response->request_error_type = HTTPRequestErrorType::TIMEOUT;
+			response->message = "incomplete response";
 		}
 		return response;
 	};
@@ -717,7 +765,8 @@ TEST_CASE("HTTP retry classification controls quota admission", "[http]") {
 		attempts++;
 		auto response = MakeResponse(status);
 		if (request_error) {
-			response->request_error = {HTTPRequestErrorType::TIMEOUT, "incomplete response"};
+			response->request_error_type = HTTPRequestErrorType::TIMEOUT;
+			response->message = "incomplete response";
 		}
 		return response;
 	};
@@ -883,15 +932,15 @@ TEST_CASE("HTTP delivery stops retain transport failures and defer callback exce
 		CHECK_FALSE(request.OnResponseHeaders(MakeResponse(HTTPStatusCode::ServiceUnavailable_503)));
 		CHECK_FALSE(request.OnResponseContent(const_data_ptr_cast("ignored"), 7));
 		provider_completed = true;
-		return request.FinalizeResponse({HTTPRequestErrorType::TIMEOUT, "independent transport failure"});
+		return request.FinalizeResponse(HTTPRequestErrorType::TIMEOUT, "independent transport failure");
 	};
 	if (throw_in_callback) {
 		REQUIRE_THROWS_WITH(http_util.Request(request), Catch::Contains("consumer callback failed"));
 	} else {
 		auto response = http_util.Request(request);
 		CHECK(response->status == HTTPStatusCode::ServiceUnavailable_503);
-		CHECK(response->GetRequestError().GetType() == HTTPRequestErrorType::TIMEOUT);
-		CHECK(response->GetRequestError().GetMessage() == "independent transport failure");
+		CHECK(response->request_error_type == HTTPRequestErrorType::TIMEOUT);
+		CHECK(response->message == "independent transport failure");
 		CHECK(response->stopped_by_callback);
 		CHECK_FALSE(response->Success());
 		CHECK(response->retry_stop_reason == HTTPRetryStopReason::NONE);
@@ -911,7 +960,8 @@ TEST_CASE("HTTP request failures retain retry-quota diagnostics", "[http]") {
 	http_util.on_request = [&]() {
 		auto response = MakeResponse(HTTPStatusCode::InternalServerError_500);
 		if (request_error) {
-			response->request_error = {HTTPRequestErrorType::TIMEOUT, "incomplete response"};
+			response->request_error_type = HTTPRequestErrorType::TIMEOUT;
+			response->message = "incomplete response";
 		}
 		return response;
 	};
@@ -1290,7 +1340,7 @@ TEST_CASE("Corrected re-sends are bounded and stay within the advertised attempt
 	REQUIRE(quota->Available() == HTTPRetryQuota::INITIAL_CAPACITY);
 }
 
-TEST_CASE("A returned transport error carries the quota exhaustion note where GetError reads it", "[http]") {
+TEST_CASE("A returned transport error retains the quota exhaustion diagnostic", "[http]") {
 	HTTPFailureTestUtil http_util;
 	HTTPParams params(http_util);
 	params.retries = 10;
@@ -1301,25 +1351,26 @@ TEST_CASE("A returned transport error carries the quota exhaustion note where Ge
 	auto quota = http_util.GetRetryQuota("http://flaky.example.com");
 	// Room for exactly one transport-failure retry
 	REQUIRE(quota->TryAcquire(HTTPRetryQuota::INITIAL_CAPACITY - HTTPRetryQuota::TRANSIENT_RETRY_COST));
-	const string message = GENERATE("Connection reset by peer",
+	const string message = GENERATE("", "Connection reset by peer",
 	                                R"({"exception_type":"IO","exception_message":"Connection reset by peer"})");
 
 	idx_t sends = 0;
 	http_util.on_request = [&]() {
 		sends++;
 		auto failed = make_uniq<HTTPResponse>(HTTPStatusCode::INVALID);
-		failed->request_error = {HTTPRequestErrorType::TRANSPORT, message};
+		failed->request_error_type = HTTPRequestErrorType::TRANSPORT;
+		failed->message = message;
 		return failed;
 	};
 	auto response = http_util.Request(request);
 	REQUIRE(sends == 2);
 	REQUIRE_FALSE(response->Success());
 	REQUIRE(response->HasRequestError());
-	REQUIRE(response->GetRequestError().GetType() == HTTPRequestErrorType::TRANSPORT);
+	REQUIRE(response->request_error_type == HTTPRequestErrorType::TRANSPORT);
 	REQUIRE(response->retry_stop_reason == HTTPRetryStopReason::HOST_QUOTA);
 	const string quota_note =
 	    " (retry quota for 'http://flaky.example.com' exhausted: requests to this host keep failing)";
-	REQUIRE(response->GetError() == "TRANSPORT: " + message + quota_note);
+	REQUIRE(response->GetDiagnostic() == "TRANSPORT: " + message + quota_note);
 	REQUIRE(quota->Available() == 0);
 }
 
@@ -1333,7 +1384,7 @@ TEST_CASE("A received HTTP error retains its details when the retry quota is exh
 	request.error_policy = GENERATE(HTTPErrorPolicy::RETURN_ERRORS, HTTPErrorPolicy::THROW_REQUEST_ERRORS);
 	auto quota = http_util.GetRetryQuota("http://throttled.example.com");
 	HTTPResponse throttled(HTTPStatusCode::TooManyRequests_429);
-	throttled.reason = "Too Many Requests";
+	throttled.message = GENERATE("", "Too Many Requests", "custom throttling diagnostic");
 	throttled.headers.InsertIfAbsent("ETag", "W/\"bf-0ojpck62M0d8\"");
 	throttled.body = "Request rate exceeded";
 
@@ -1352,9 +1403,10 @@ TEST_CASE("A received HTTP error retains its details when the retry quota is exh
 	REQUIRE(response->retry_stop_reason == HTTPRetryStopReason::HOST_QUOTA);
 	REQUIRE(response->GetHeaderValue("ETag") == "W/\"bf-0ojpck62M0d8\"");
 	REQUIRE(response->body == throttled.body);
-	REQUIRE(response->reason == "Too Many Requests (retry quota for 'http://throttled.example.com' exhausted: requests "
-	                            "to this host keep failing)");
-	REQUIRE(response->GetError() == response->reason);
+	const auto diagnostic = throttled.message.empty() ? "Too Many Requests" : throttled.message;
+	REQUIRE(response->message == diagnostic + " (retry quota for 'http://throttled.example.com' exhausted: requests "
+	                                          "to this host keep failing)");
+	REQUIRE(response->GetDiagnostic() == response->message);
 	REQUIRE(quota->Available() == 0);
 }
 

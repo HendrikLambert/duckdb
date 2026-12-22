@@ -198,25 +198,6 @@ enum class HTTPRequestErrorType : uint8_t {
 	TRANSPORT
 };
 
-class HTTPRequestError {
-public:
-	HTTPRequestError() = default;
-	DUCKDB_API HTTPRequestError(HTTPRequestErrorType type, string message);
-
-public:
-	HTTPRequestErrorType GetType() const {
-		return type;
-	}
-	const string &GetMessage() const {
-		return message;
-	}
-	DUCKDB_API string ToString() const;
-
-private:
-	HTTPRequestErrorType type = HTTPRequestErrorType::NONE;
-	string message;
-};
-
 struct HTTPResponse {
 	explicit HTTPResponse(HTTPStatusCode code);
 	// Out-of-line so the symbol is emitted/exported for loadable (WASM side-module) extensions.
@@ -229,10 +210,12 @@ struct HTTPResponse {
 	bool body_truncated = false;
 	//! True if a response callback requested STOP.
 	bool stopped_by_callback = false;
-	HTTPRequestError request_error;
+	//! Request failure category, independent of the HTTP status.
+	HTTPRequestErrorType request_error_type = HTTPRequestErrorType::NONE;
+	//! Response or request-failure diagnostic, without the request-error type prefix.
+	string message;
 	//! Set by core when the request's retry loop returns. Outer loops have their own stop reason.
 	HTTPRetryStopReason retry_stop_reason = HTTPRetryStopReason::NONE;
-	string reason;
 	HTTPHeaders headers;
 
 public:
@@ -244,8 +227,8 @@ public:
 	bool Success() const;
 
 	bool HasRequestError() const;
-	const HTTPRequestError &GetRequestError() const;
-	string GetError() const;
+	//! Format the diagnostic, falling back to the request-error type or HTTP status description.
+	string GetDiagnostic() const;
 
 	bool ShouldRetry() const;
 };
@@ -326,7 +309,9 @@ struct BaseRequest {
 	//! Deliver content chunks according to the response-local routing. Returns false to stop delivery.
 	DUCKDB_API bool OnResponseContent(const_data_ptr_t data, idx_t data_length) noexcept;
 	//! Finish after the transport returns, rethrowing any callback exception.
-	DUCKDB_API unique_ptr<HTTPResponse> FinalizeResponse(HTTPRequestError error = {});
+	//! Failure replaces the response diagnostic, a nonempty error_message requires a non-NONE error type.
+	DUCKDB_API unique_ptr<HTTPResponse> FinalizeResponse(HTTPRequestErrorType error_type = HTTPRequestErrorType::NONE,
+	                                                     string error_message = {});
 
 	static HTTPHeaders MergeHeaders(const HTTPHeaders &headers, HTTPParams &params) {
 		HTTPHeaders result = headers;
@@ -348,7 +333,7 @@ private:
 		OnContent(const_data_ptr_t data, idx_t data_length,
 		          const std::function<HTTPResponseAction(const_data_ptr_t, idx_t)> &response_content_handler) noexcept;
 		void Reset();
-		unique_ptr<HTTPResponse> Finalize(HTTPRequestError error, const string &url);
+		unique_ptr<HTTPResponse> Finalize(HTTPRequestErrorType error_type, string error_message, const string &url);
 
 		bool CallbackStopped() const {
 			return callback_stopped;
@@ -459,7 +444,7 @@ public:
 
 protected:
 	//! Request methods must return a response or throw, never null.
-	//! Report transport failures through HTTPResponse::request_error.
+	//! Report transport failures through HTTPResponse::request_error_type and HTTPResponse::message.
 	//! Providers using OnResponseHeaders/OnResponseContent must stop when either returns false.
 	//! Complete event delivery with FinalizeResponse after the transport returns.
 	//! Only cancellation caused by that stop may be omitted from the returned request error.
