@@ -1,0 +1,98 @@
+diff --git a/test/unittest/http/hffs_test.cpp b/test/unittest/http/hffs_test.cpp
+index 9ded451..e4e105b 100644
+--- a/test/unittest/http/hffs_test.cpp
++++ b/test/unittest/http/hffs_test.cpp
+@@ -229,7 +229,7 @@ TEST_CASE("Hugging Face list reports exception-shaped request errors as text", "
+ 	auto next_page_url = url.endpoint + "/listing";
+ 
+ 	const auto expected_message =
+-	    "UNKNOWN: " + http_util.request_error + " error for HTTP GET to '" + next_page_url + "'";
++	    "UNKNOWN: " + http_util.request_error + " (retry limit reached) error for HTTP GET to '" + next_page_url + "'";
+ 	REQUIRE_THROWS_MATCHES(TestHuggingFaceFileSystem::ListHFRequest(url, session, next_page_url), std::exception,
+ 	                       ExceptionMatches(ExceptionType::IO, Catch::Equals(expected_message)));
+ }
+diff --git a/test/unittest/http/range_read_test.cpp b/test/unittest/http/range_read_test.cpp
+index d1b0c20..d841f7b 100644
+--- a/test/unittest/http/range_read_test.cpp
++++ b/test/unittest/http/range_read_test.cpp
+@@ -427,8 +427,9 @@ TEST_CASE("HTTP metadata requests reject failed HEAD outcomes before using their
+ 	    fs.OpenFile("http://127.0.0.1:1/metadata",
+ 	                FileFlags::FILE_FLAGS_READ | FileFlags::FILE_FLAGS_NULL_IF_NOT_EXISTS),
+ 	    std::exception,
+-	    ExceptionMatches(ExceptionType::IO, Catch::Equals("UNKNOWN: incomplete HEAD response error for HTTP HEAD "
+-	                                                      "to 'http://127.0.0.1:1/metadata'")));
++	    ExceptionMatches(ExceptionType::IO,
++	                     Catch::Equals("UNKNOWN: incomplete HEAD response (retry limit reached) error for HTTP HEAD "
++	                                   "to 'http://127.0.0.1:1/metadata'")));
+ 	CHECK(provider->head_requests == (provider->probe_first ? 2 : 1));
+ 	CHECK(provider->get_requests == (provider->probe_first ? 1 : 0));
+ 	con.Rollback();
+@@ -567,7 +568,9 @@ TEST_CASE("HTTP metadata probes only follow eligible HEAD responses", "[httpfs][
+ 		REQUIRE(error.HasError());
+ 		REQUIRE(error.Type() == ExceptionType::HTTP);
+ 		CHECK(error.ExtraInfo().at("status_code") == to_string(static_cast<int>(provider->head_status)));
+-		CHECK(error.ExtraInfo().at("reason") == "HEAD rejected");
++		const bool retryable = provider->head_status == HTTPStatusCode::TooManyRequests_429 ||
++		                       provider->head_status == HTTPStatusCode::InternalServerError_500;
++		CHECK(error.ExtraInfo().at("reason") == (retryable ? "HEAD rejected (retry limit reached)" : "HEAD rejected"));
+ 		CHECK(error.ExtraInfo().at("header_X-Request-Id") == "head-response");
+ 		CHECK(StringUtil::Contains(error.RawMessage(), "http://127.0.0.1:1/metadata"));
+ 		if (provider->follow_up) {
+diff --git a/test/unittest/s3/s3_request_test.cpp b/test/unittest/s3/s3_request_test.cpp
+index 7fc29ba..4c37853 100644
+--- a/test/unittest/s3/s3_request_test.cpp
++++ b/test/unittest/s3/s3_request_test.cpp
+@@ -2443,7 +2443,9 @@ TEST_CASE("S3 request retry refusal survives the outer loop finishing", "[httpfs
+ 	const string quota_note =
+ 	    " (retry quota for 'http://" + server.Endpoint() + "' exhausted: requests to this host keep failing)";
+ 	CHECK(StringUtil::Contains(result.response->message, quota_note) == empty_quota);
+-	CHECK(result.response->message.find(quota_note) == result.response->message.rfind(quota_note));
++	const auto retry_note = empty_quota ? quota_note : " (retry limit reached)";
++	CHECK(StringUtil::Contains(result.response->message, retry_note));
++	CHECK(result.response->message.find(retry_note) == result.response->message.rfind(retry_note));
+ 	REQUIRE_THROWS_MATCHES(
+ 	    HTTPFSUtil::ThrowIfRequestError(*result.response, RequestType::GET_REQUEST, result.context.display_url),
+ 	    std::exception,
+diff --git a/test/unittest/s3/s3_retry_test.cpp b/test/unittest/s3/s3_retry_test.cpp
+index a640e53..faa698f 100644
+--- a/test/unittest/s3/s3_retry_test.cpp
++++ b/test/unittest/s3/s3_retry_test.cpp
+@@ -1869,9 +1869,10 @@ TEST_CASE("S3 parallel glob reports request-error text without extra listing ret
+ 			throw;
+ 		}
+ 	};
+-	REQUIRE_THROWS_MATCHES(list(), std::exception,
+-	                       ExceptionMatches(ExceptionType::IO, Catch::StartsWith("UNKNOWN: " + provider->request_error +
+-	                                                                             " error for HTTP GET to '")));
++	REQUIRE_THROWS_MATCHES(
++	    list(), std::exception,
++	    ExceptionMatches(ExceptionType::IO, Catch::StartsWith("UNKNOWN: " + provider->request_error +
++	                                                          " (retry limit reached) error for HTTP GET to '")));
+ 	// One initial send and two core retries, with no additional listing-level reissue.
+ 	CHECK(provider->prefix_attempts.load() == 3);
+ 	con.Rollback();
+diff --git a/test/unittest/s3/s3_upload_lifecycle_test.cpp b/test/unittest/s3/s3_upload_lifecycle_test.cpp
+index ca7902e..25a2c8d 100644
+--- a/test/unittest/s3/s3_upload_lifecycle_test.cpp
++++ b/test/unittest/s3/s3_upload_lifecycle_test.cpp
+@@ -760,8 +760,8 @@ TEST_CASE("S3 upload-part request errors survive failure cleanup", "[httpfs][s3]
+ 			throw;
+ 		}
+ 	};
+-	const auto request_message =
+-	    "UNKNOWN: " + provider->request_error + " error for HTTP PUT to '" + S3TestHelper::S3_PATH + "'";
++	const auto request_message = "UNKNOWN: " + provider->request_error +
++	                             " (retry limit reached) error for HTTP PUT to '" + S3TestHelper::S3_PATH + "'";
+ 	REQUIRE_THROWS_MATCHES(write(), std::exception,
+ 	                       ExceptionMatches(ExceptionType::IO, Catch::StartsWith(request_message)));
+ 	const auto message = ErrorData(first_error).RawMessage();
+@@ -920,7 +920,8 @@ TEST_CASE("S3 multipart abort rejects returned request errors", "[httpfs][s3][up
+ 	CHECK(error.ExtraInfo().empty());
+ 	CHECK(StringUtil::Contains(error.RawMessage(), "Failed to abort S3 multipart upload"));
+ 	CHECK(StringUtil::Contains(error.RawMessage(), "UNKNOWN: " + provider->request_error +
+-	                                                   " error for HTTP DELETE to '" + S3TestHelper::S3_PATH + "'"));
++	                                                   " (retry limit reached) error for HTTP DELETE to '" +
++	                                                   S3TestHelper::S3_PATH + "'"));
+ 	handle->AbortWrite();
+ 	CHECK(provider->abort_attempts == 1);
+ 	CHECK(StringUtil::Contains(S3UploadLifecycleTest::RequireError([&]() { handle->Close(); }),

@@ -1,0 +1,12 @@
+diff --git a/test/sql/aws_secret_aws.test b/test/sql/aws_secret_aws.test
+index 7ad28e5..2510060 100644
+--- a/test/sql/aws_secret_aws.test
++++ b/test/sql/aws_secret_aws.test
+@@ -35,4 +35,4 @@ set s3_use_ssl=true;
+ statement error
+ from "s3://blabla/file.csv"
+ ----
+-IO Error: Could not establish connection error for HTTP HEAD to 'https://blabla.localhost:12345/file.csv'
+\ No newline at end of file
++<REGEX>:.*IO Error: CONNECT: .*\(retry limit reached\) error for HTTP HEAD to 's3://blabla/file\.csv'.*
+\ No newline at end of file

@@ -1,0 +1,13 @@
+diff --git a/test/sql/local/native_catalog/error_response.test b/test/sql/local/native_catalog/error_response.test
+index 36758ae0e..fde59ee27 100644
+--- a/test/sql/local/native_catalog/error_response.test
++++ b/test/sql/local/native_catalog/error_response.test
+@@ -43,7 +43,7 @@ SELECT * FROM my_datalake.default.busy;
+ statement error
+ SELECT * FROM my_datalake.default.busy;
+ ----
+-"reason":"Service Unavailable"
++"reason":"Service Unavailable (retry limit reached)"
+ 
+ statement error
+ SELECT * FROM my_datalake.default.busy;

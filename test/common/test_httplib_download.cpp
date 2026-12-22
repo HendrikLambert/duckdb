@@ -190,7 +190,7 @@ TEST_CASE("Built-in HTTP client downloads responses", "[httplib]") {
 		CHECK(CHECK_COLUMN(logs, 0, {no_content ? "NoContent_204" : not_found ? "NotFound_404" : "OK_200"}));
 		CHECK(CHECK_COLUMN(logs, 1, {expected_diagnostic}));
 	}
-	CHECK(response->GetDiagnostic() == expected_diagnostic);
+	CHECK(response->GetDiagnostic() == expected_diagnostic + (truncated ? " (retry limit reached)" : ""));
 	const idx_t expected_attempts = retry_truncated ? 2 : 1;
 	CHECK(sends.load() == expected_attempts);
 	CHECK(response_calls == (use_callbacks ? expected_attempts : 0));
@@ -203,8 +203,8 @@ TEST_CASE("Built-in HTTP client downloads responses", "[httplib]") {
 	if (truncated) {
 		CHECK(response->HasRequestError());
 		CHECK(response->request_error_type == HTTPRequestErrorType::UNKNOWN);
-		CHECK(response->message == "Failed to read connection");
-		CHECK(response->GetDiagnostic() == "UNKNOWN: Failed to read connection");
+		CHECK(response->message == "Failed to read connection (retry limit reached)");
+		CHECK(response->retry_stop_reason == HTTPRetryStopReason::RETRY_LIMIT);
 		CHECK(response->status == HTTPStatusCode::OK_200);
 		CHECK(response->GetHeaderValue("Content-Length") == to_string(response_length));
 		CHECK(response->body == string(16, 'x'));

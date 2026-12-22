@@ -617,8 +617,8 @@ static string GetRetryNote(const BaseRequest &request, HTTPRetryStopReason stop_
 	}
 }
 
-static void AppendRetryQuotaNote(const BaseRequest &request, HTTPResponse &response) {
-	if (response.retry_stop_reason != HTTPRetryStopReason::HOST_QUOTA) {
+static void AppendRetryNote(const BaseRequest &request, HTTPResponse &response) {
+	if (response.retry_stop_reason == HTTPRetryStopReason::NONE) {
 		return;
 	}
 	const auto note = GetRetryNote(request, response.retry_stop_reason);
@@ -648,7 +648,7 @@ void HTTPUtil::ApplyErrorPolicy(const BaseRequest &request, HTTPResponse &respon
 		throw InternalException("Invalid HTTP error policy");
 	}
 	if (return_error) {
-		AppendRetryQuotaNote(request, response);
+		AppendRetryNote(request, response);
 		return;
 	}
 	const auto retry_note = GetRetryNote(request, response.retry_stop_reason);

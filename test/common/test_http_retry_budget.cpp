@@ -560,6 +560,11 @@ TEST_CASE("HTTP request failures respect the error policy", "[http]") {
 		REQUIRE_FALSE(response->Success());
 		CHECK(response->retry_stop_reason ==
 		      (should_retry ? HTTPRetryStopReason::RETRY_LIMIT : HTTPRetryStopReason::NONE));
+		auto diagnostic = request_error ? "TIMEOUT: incomplete response" : HTTPUtil::GetStatusMessage(status);
+		if (should_retry) {
+			diagnostic += " (retry limit reached)";
+		}
+		CHECK(response->GetDiagnostic() == diagnostic);
 	} else {
 		REQUIRE_THROWS_MATCHES(
 		    http_util.Request(request), std::exception,
