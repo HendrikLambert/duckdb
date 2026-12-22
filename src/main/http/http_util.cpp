@@ -92,21 +92,6 @@ HTTPHeaders::header_values_t HTTPHeaders::GetHeaderValues(const string &key) con
 	return values;
 }
 
-HTTPRequestError::HTTPRequestError(HTTPRequestErrorType type_p, string message_p)
-    : type(type_p), message(std::move(message_p)) {
-	if (type == HTTPRequestErrorType::NONE) {
-		throw InternalException("HTTP request errors require a non-NONE error type");
-	}
-}
-
-string HTTPRequestError::ToString() const {
-	if (type == HTTPRequestErrorType::NONE) {
-		return string();
-	}
-	auto name = EnumUtil::ToString(type);
-	return message.empty() ? name : name + ": " + message;
-}
-
 HTTPResponse::HTTPResponse(HTTPStatusCode code) : status(code) {
 }
 
@@ -126,15 +111,15 @@ bool HTTPResponse::Success() const {
 }
 
 bool HTTPResponse::HasRequestError() const {
-	return request_error.GetType() != HTTPRequestErrorType::NONE;
+	return request_error_type != HTTPRequestErrorType::NONE;
 }
 
-const HTTPRequestError &HTTPResponse::GetRequestError() const {
-	return request_error;
-}
-
-string HTTPResponse::GetError() const {
-	return HasRequestError() ? request_error.ToString() : reason;
+string HTTPResponse::GetDiagnostic() const {
+	if (HasRequestError()) {
+		auto name = EnumUtil::ToString(request_error_type);
+		return message.empty() ? name : name + ": " + message;
+	}
+	return message.empty() ? HTTPUtil::GetStatusMessage(status) : message;
 }
 
 HTTPUtil::HTTPUtil() {
@@ -274,8 +259,8 @@ bool BaseRequest::OnResponseContent(const_data_ptr_t data, idx_t data_length) no
 	return response_delivery.OnContent(data, data_length, response_content_handler);
 }
 
-unique_ptr<HTTPResponse> BaseRequest::FinalizeResponse(HTTPRequestError error) {
-	return response_delivery.Finalize(std::move(error), url);
+unique_ptr<HTTPResponse> BaseRequest::FinalizeResponse(HTTPRequestErrorType error_type, string error_message) {
+	return response_delivery.Finalize(error_type, std::move(error_message), url);
 }
 
 void BaseRequest::ResponseDelivery::ApplyAction(HTTPResponseAction action) {
@@ -354,15 +339,22 @@ void BaseRequest::ResponseDelivery::Reset() {
 	callback_exception = nullptr;
 }
 
-unique_ptr<HTTPResponse> BaseRequest::ResponseDelivery::Finalize(HTTPRequestError error, const string &url) {
+unique_ptr<HTTPResponse> BaseRequest::ResponseDelivery::Finalize(HTTPRequestErrorType error_type, string error_message,
+                                                                 const string &url) {
 	if (callback_exception) {
 		std::rethrow_exception(callback_exception);
+	}
+	if (error_type == HTTPRequestErrorType::NONE && !error_message.empty()) {
+		throw InternalException("HTTP request errors require a non-NONE error type");
 	}
 	if (!delivery_response) {
 		delivery_response = make_uniq<HTTPResponse>(HTTPStatusCode::INVALID);
 		delivery_response->url = url;
 	}
-	delivery_response->request_error = std::move(error);
+	delivery_response->request_error_type = error_type;
+	if (delivery_response->HasRequestError()) {
+		delivery_response->message = std::move(error_message);
+	}
 	delivery_response->stopped_by_callback = callback_stopped;
 	return std::move(delivery_response);
 }
@@ -630,13 +622,10 @@ static void AppendRetryQuotaNote(const BaseRequest &request, HTTPResponse &respo
 		return;
 	}
 	const auto note = GetRetryNote(request, response.retry_stop_reason);
-	// A received error keeps its status, the note goes to the field GetError() reports.
-	if (response.HasRequestError()) {
-		auto &error = response.request_error;
-		error = {error.GetType(), error.GetMessage() + note};
-	} else {
-		response.reason += note;
+	if (!response.HasRequestError() && response.message.empty()) {
+		response.message = HTTPUtil::GetStatusMessage(response.status);
 	}
+	response.message += note;
 }
 
 void HTTPUtil::ApplyErrorPolicy(const BaseRequest &request, HTTPResponse &response) {
@@ -668,7 +657,7 @@ void HTTPUtil::ApplyErrorPolicy(const BaseRequest &request, HTTPResponse &respon
 		throw HTTPException(response, "Request returned HTTP %d for HTTP %s to '%s'%s",
 		                    static_cast<int>(response.status), method, request.url, retry_note);
 	}
-	throw IOException("%s error for HTTP %s to '%s'%s", response.GetError(), method, request.url, retry_note);
+	throw IOException("%s error for HTTP %s to '%s'%s", response.GetDiagnostic(), method, request.url, retry_note);
 }
 
 void HTTPParams::Initialize(Context &context) {

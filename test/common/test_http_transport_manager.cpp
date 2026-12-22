@@ -280,7 +280,8 @@ public:
 		}
 		case MockResponseMode::REQUEST_ERROR: {
 			auto response = make_uniq<HTTPResponse>(HTTPStatusCode::INVALID);
-			response->request_error = {HTTPRequestErrorType::UNKNOWN, "mock request error"};
+			response->request_error_type = HTTPRequestErrorType::UNKNOWN;
+			response->message = "mock request error";
 			return response;
 		}
 		case MockResponseMode::HTTP_ERROR: {
@@ -459,7 +460,7 @@ TEST_CASE("Repository metadata downloads stop at the size cap without retrying",
 			}
 		}
 		// A transport can report an aborted transfer after the consumer stops it.
-		return request.FinalizeResponse(HTTPRequestError(HTTPRequestErrorType::TRANSPORT, "transfer stopped"));
+		return request.FinalizeResponse(HTTPRequestErrorType::TRANSPORT, "transfer stopped");
 	};
 
 	auto result = connection.Query("SELECT extension_repository_url('metadata.test')");
@@ -503,7 +504,7 @@ TEST_CASE("Repository metadata HTTP errors drain with bounded retention and pres
 	provider.state->get_callback = [&](GetRequestInfo &request) {
 		const bool first_attempt = provider.state->requests_started == 1;
 		auto response = make_uniq<HTTPResponse>(first_attempt ? status : HTTPStatusCode::OK_200);
-		response->reason = HTTPUtil::GetStatusMessage(response->status);
+		response->message = HTTPUtil::GetStatusMessage(response->status);
 		if (first_attempt && announce_length) {
 			response->headers.InsertIfAbsent("Content-Length", "65550");
 		}
@@ -1611,7 +1612,7 @@ TEST_CASE("Request execution failures still invalidate a pooled client", "[http_
 	    provider->state->response_mode == MockResponseMode::REQUEST_ERROR) {
 		auto response = session.Request(request);
 		CHECK(response->HasRequestError());
-		CHECK(response->GetRequestError().GetType() == HTTPRequestErrorType::UNKNOWN);
+		CHECK(response->request_error_type == HTTPRequestErrorType::UNKNOWN);
 		CHECK(response->retry_stop_reason == HTTPRetryStopReason::RETRY_LIMIT);
 	} else {
 		const bool provider_exception = bool(provider->state->request_callback);
@@ -1644,6 +1645,7 @@ TEST_CASE("HTTP final error reporting preserves response metadata", "[http_trans
 	auto message = CaptureExceptionMessage([&]() { http.Request(request, client); });
 	CHECK(StringUtil::Contains(message, "\"exception_type\":\"HTTP\""));
 	CHECK(StringUtil::Contains(message, "\"status_code\":\"404\""));
+	CHECK(StringUtil::Contains(message, "\"reason\":\"Not Found\""));
 	CHECK(StringUtil::Contains(message, "\"header_ETag\":\"mock-etag\""));
 
 	request.error_policy = GENERATE(HTTPErrorPolicy::THROW_ALL_ERRORS, HTTPErrorPolicy::THROW_REQUEST_ERRORS,
@@ -1689,8 +1691,15 @@ TEST_CASE("HTTP request exceptions and null responses are terminal", "[http_tran
 	SECTION("non-retryable HTTP errors retain their response details") {
 		HTTPResponse response(HTTPStatusCode::NotFound_404);
 		response.body = "missing object";
+		response.message = "custom missing object diagnostic";
 		response.headers.InsertIfAbsent("test-header", "test-value");
-		set_error(HTTPException(response, "HTTP failure"));
+		auto http_error = HTTPException(response, "HTTP failure");
+		ErrorData error_data(http_error);
+		CHECK(error_data.ExtraInfo().at("reason") == response.message);
+		CHECK(error_data.ExtraInfo().at("response_body") == response.body);
+		CHECK(error_data.ExtraInfo().at("status_code") == "404");
+		CHECK(error_data.ExtraInfo().at("header_test-header") == "test-value");
+		set_error(http_error);
 	}
 	SECTION("permission errors are terminal") {
 		set_error(PermissionException("permission failure"));

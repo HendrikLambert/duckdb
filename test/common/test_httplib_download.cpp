@@ -1,5 +1,7 @@
 #include "catch.hpp"
 #include "duckdb/common/string_util.hpp"
+#include "duckdb/common/exception/http_exception.hpp"
+#include "duckdb/common/error_data.hpp"
 #include "duckdb/main/config.hpp"
 #include "duckdb/main/database.hpp"
 #include "duckdb/main/http/http_util.hpp"
@@ -177,17 +179,18 @@ TEST_CASE("Built-in HTTP client downloads responses", "[httplib]") {
 	CHECK_FALSE(response->stopped_by_callback);
 	auto logs = connection.Query("SELECT response.status, response.reason FROM duckdb_logs_parsed('HTTP')");
 	REQUIRE_NO_FAIL(*logs);
+	const string expected_diagnostic = truncated    ? "UNKNOWN: Failed to read connection"
+	                                   : no_content ? "No Content"
+	                                   : not_found  ? "Not Found"
+	                                                : "OK";
 	if (retry_truncated) {
 		CHECK(CHECK_COLUMN(logs, 0, {"OK_200", "OK_200"}));
 		CHECK(CHECK_COLUMN(logs, 1, {"UNKNOWN: Failed to read connection", "OK"}));
 	} else {
 		CHECK(CHECK_COLUMN(logs, 0, {no_content ? "NoContent_204" : not_found ? "NotFound_404" : "OK_200"}));
-		CHECK(CHECK_COLUMN(logs, 1,
-		                   {truncated    ? "UNKNOWN: Failed to read connection"
-		                    : no_content ? "No Content"
-		                    : not_found  ? "Not Found"
-		                                 : "OK"}));
+		CHECK(CHECK_COLUMN(logs, 1, {expected_diagnostic}));
 	}
+	CHECK(response->GetDiagnostic() == expected_diagnostic);
 	const idx_t expected_attempts = retry_truncated ? 2 : 1;
 	CHECK(sends.load() == expected_attempts);
 	CHECK(response_calls == (use_callbacks ? expected_attempts : 0));
@@ -199,14 +202,20 @@ TEST_CASE("Built-in HTTP client downloads responses", "[httplib]") {
 	}
 	if (truncated) {
 		CHECK(response->HasRequestError());
-		CHECK(response->GetRequestError().GetType() == HTTPRequestErrorType::UNKNOWN);
-		CHECK(response->GetError() == "UNKNOWN: Failed to read connection");
+		CHECK(response->request_error_type == HTTPRequestErrorType::UNKNOWN);
+		CHECK(response->message == "Failed to read connection");
+		CHECK(response->GetDiagnostic() == "UNKNOWN: Failed to read connection");
 		CHECK(response->status == HTTPStatusCode::OK_200);
 		CHECK(response->GetHeaderValue("Content-Length") == to_string(response_length));
 		CHECK(response->body == string(16, 'x'));
 	} else {
 		REQUIRE(!response->HasRequestError());
+		CHECK(response->message == expected_diagnostic);
 		CHECK(response->status == expected_status);
+		if (not_found) {
+			ErrorData error(HTTPException(*response, "download failed"));
+			CHECK(error.ExtraInfo().at("reason") == expected_diagnostic);
+		}
 		const auto &body = stream_content ? content : response->body;
 		CHECK(body.size() == response_length);
 		CHECK(body.find_first_not_of('x') == string::npos);
@@ -215,6 +224,19 @@ TEST_CASE("Built-in HTTP client downloads responses", "[httplib]") {
 			CHECK(content_calls == 0);
 		}
 	}
+}
+
+TEST_CASE("HTTP exceptions retain native httplib response metadata", "[httplib]") {
+	duckdb_httplib::Response response;
+	response.status = 404;
+	response.reason = "Custom missing object";
+	response.body = "missing object";
+	response.headers.emplace("ETag", "missing-etag");
+	ErrorData error(HTTPException(response, "download failed"));
+	CHECK(error.ExtraInfo().at("status_code") == "404");
+	CHECK(error.ExtraInfo().at("reason") == response.reason);
+	CHECK(error.ExtraInfo().at("response_body") == response.body);
+	CHECK(error.ExtraInfo().at("header_ETag") == "missing-etag");
 }
 
 TEST_CASE("Built-in HTTP delivery stops and exceptions do not retry and requests can be reused", "[httplib]") {

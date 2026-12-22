@@ -72,7 +72,7 @@ public:
 		if (error == duckdb_httplib::Error::Success) {
 			return info.FinalizeResponse();
 		}
-		return info.FinalizeResponse({ClassifyRequestError(error), to_string(error)});
+		return info.FinalizeResponse(ClassifyRequestError(error), to_string(error));
 	}
 
 	unique_ptr<HTTPResponse> Put(PutRequestInfo &info) override {
@@ -101,7 +101,7 @@ private:
 	unique_ptr<HTTPResponse> TransformResponse(const duckdb_httplib::Response &response) {
 		auto status_code = HTTPUtil::ToStatusCode(response.status);
 		auto result = make_uniq<HTTPResponse>(status_code);
-		result->reason = response.reason;
+		result->message = response.reason;
 		for (auto &entry : response.headers) {
 			result->headers.Append(entry.first, entry.second);
 		}
