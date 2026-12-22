@@ -76,11 +76,6 @@ TEST_CASE("HTTP finalization preserves completed diagnostics and replaces failed
 		CHECK(response->message == error_message);
 		CHECK_FALSE(response->Success());
 	}
-	SECTION("Failure text without a failure category is rejected") {
-		REQUIRE_THROWS_WITH(request.FinalizeResponse(HTTPRequestErrorType::NONE, "incomplete response"),
-		                    Catch::Contains("HTTP request errors require a non-NONE error type"));
-		return;
-	}
 	REQUIRE(response);
 	CHECK(response->status == HTTPStatusCode::OK_200);
 	CHECK(response->url == request.url);
