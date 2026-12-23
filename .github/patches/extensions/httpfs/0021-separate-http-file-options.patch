@@ -1,0 +1,750 @@
+diff --git a/src/hffs.cpp b/src/hffs.cpp
+index 481f44c..c2fa120 100644
+--- a/src/hffs.cpp
++++ b/src/hffs.cpp
+@@ -242,7 +242,8 @@ vector<OpenFileInfo> HuggingFaceFileSystem::Glob(Context &context, const string
+ 	auto captured = request_session->Capture();
+ 	auto http_params = captured.snapshot->Params();
+ 	SetParams(http_params, path, context);
+-	request_session->TryPublish(captured.snapshot, make_shared_ptr<HTTPRequestSnapshot>(http_params));
++	request_session->TryPublish(captured.snapshot,
++	                            make_shared_ptr<HTTPRequestSnapshot>(http_params, captured.snapshot->FileOptions()));
+ 	ParsedHFUrl curr_hf_path = parsed_glob_url;
+ 	curr_hf_path.path = shared_path;
+ 
+@@ -256,7 +257,8 @@ vector<OpenFileInfo> HuggingFaceFileSystem::Glob(Context &context, const string
+ 			// Done with previous dir, load the next one
+ 			curr_hf_path.path = dirs.back();
+ 			dirs.pop_back();
+-			next_page_url = HuggingFaceFileSystem::GetTreeUrl(curr_hf_path, http_params.hf_max_per_page);
++			next_page_url =
++			    HuggingFaceFileSystem::GetTreeUrl(curr_hf_path, captured.snapshot->FileOptions().hf_max_per_page);
+ 		} else if (next_page_url.empty()) {
+ 			// No more pages to read, also no more dirs
+ 			break;
+@@ -300,7 +302,8 @@ unique_ptr<HTTPFileHandle> HuggingFaceFileSystem::CreateHandle(const OpenFileInf
+ 	auto captured = request_session->Capture();
+ 	auto params = captured.snapshot->Params();
+ 	SetParams(params, file.path, context);
+-	request_session->TryPublish(captured.snapshot, make_shared_ptr<HTTPRequestSnapshot>(params));
++	request_session->TryPublish(captured.snapshot,
++	                            make_shared_ptr<HTTPRequestSnapshot>(params, captured.snapshot->FileOptions()));
+ 
+ 	return make_uniq<HFFileHandle>(*this, std::move(parsed_url), file, flags, std::move(request_session));
+ }
+diff --git a/src/http/http_request_session.cpp b/src/http/http_request_session.cpp
+index 997c43a..3d6528c 100644
+--- a/src/http/http_request_session.cpp
++++ b/src/http/http_request_session.cpp
+@@ -3,18 +3,35 @@
+ #include "duckdb/common/file_lookup_info.hpp"
+ #include "duckdb/main/context.hpp"
+ #include "duckdb/main/config.hpp"
++#include "duckdb/main/settings.hpp"
+ #include "http/http_state.hpp"
+ 
+ namespace duckdb {
+ 
++void HTTPFileOptions::Initialize(Context &context) {
++	context.TryGetCurrentSetting("force_download", force_download);
++	context.TryGetCurrentSetting("force_download_threshold", force_download_threshold);
++	context.TryGetCurrentSetting("auto_fallback_to_full_download", auto_fallback_to_full_download);
++	context.TryGetCurrentSetting("hf_max_per_page", hf_max_per_page);
++	context.TryGetCurrentSetting("unsafe_disable_etag_checks", unsafe_disable_etag_checks);
++	context.TryGetCurrentSetting("s3_version_id_pinning", s3_version_id_pinning);
++	Value external_cache_enabled;
++	if (context.IsClient() &&
++	    context.TryGetCurrentUserSetting(EnableExternalFileCacheSetting::SettingIndex, external_cache_enabled) &&
++	    external_cache_enabled.GetValue<bool>()) {
++		override_response_cache_policy = true;
++	}
++}
++
+ static HTTPFSParams FinalizeSnapshotParams(const HTTPFSParams &params) {
+ 	auto result = params;
+ 	result.RefreshTransportReuseDomain();
+ 	return result;
+ }
+ 
+-HTTPRequestSnapshot::HTTPRequestSnapshot(const HTTPFSParams &params, HTTPRequestSnapshotType type_p)
+-    : type(type_p), params(FinalizeSnapshotParams(params)) {
++HTTPRequestSnapshot::HTTPRequestSnapshot(const HTTPFSParams &params, const HTTPFileOptions &file_options_p,
++                                         HTTPRequestSnapshotType type_p)
++    : type(type_p), params(FinalizeSnapshotParams(params)), file_options(file_options_p) {
+ }
+ 
+ HTTPRequestSnapshot::~HTTPRequestSnapshot() = default;
+@@ -51,7 +68,10 @@ HTTPRequestSession::HTTPRequestSession(HTTPTransportManager::Session transport_s
+ shared_ptr<HTTPRequestSession> HTTPRequestSession::Create(Context &context, optional_ptr<FileLookupInfo> info) {
+ 	auto transport_session =
+ 	    DBConfig::GetConfig(context.GetDatabase()).GetHTTPTransportManager().CreateSession(context, info);
+-	auto snapshot = make_shared_ptr<HTTPRequestSnapshot>(transport_session.Parameters().Cast<HTTPFSParams>());
++	HTTPFileOptions file_options;
++	file_options.Initialize(context);
++	auto snapshot =
++	    make_shared_ptr<HTTPRequestSnapshot>(transport_session.Parameters().Cast<HTTPFSParams>(), file_options);
+ 	return make_shared_ptr<HTTPRequestSession>(std::move(transport_session), std::move(snapshot));
+ }
+ 
+diff --git a/src/http/httpfs.cpp b/src/http/httpfs.cpp
+index 0bd170f..38b8843 100644
+--- a/src/http/httpfs.cpp
++++ b/src/http/httpfs.cpp
+@@ -22,7 +22,6 @@
+ #include "duckdb/logging/file_system_logger.hpp"
+ #include "duckdb/main/client_context.hpp"
+ #include "duckdb/main/database.hpp"
+-#include "duckdb/main/settings.hpp"
+ #include "duckdb/main/secret/secret_manager.hpp"
+ #include "duckdb/storage/external_file_cache/external_file_cache_util.hpp"
+ #include "http/http_state.hpp"
+@@ -77,9 +76,6 @@ private:
+ 
+ 	void ReadSettings() {
+ 		context.TryGetCurrentSetting("http_timeout", result->timeout);
+-		context.TryGetCurrentSetting("force_download", result->force_download);
+-		context.TryGetCurrentSetting("force_download_threshold", result->force_download_threshold);
+-		context.TryGetCurrentSetting("auto_fallback_to_full_download", result->auto_fallback_to_full_download);
+ 		context.TryGetCurrentSetting("http_retries", result->retries);
+ 		context.TryGetCurrentSetting("http_retry_wait_ms", result->retry_wait_ms);
+ 		context.TryGetCurrentSetting("http_retry_backoff", result->retry_backoff);
+@@ -88,16 +84,6 @@ private:
+ 		                             result->enable_curl_server_cert_verification);
+ 		context.TryGetCurrentSetting("enable_server_cert_verification", result->enable_server_cert_verification);
+ 		context.TryGetCurrentSetting("ca_cert_file", result->ca_cert_file);
+-		context.TryGetCurrentSetting("hf_max_per_page", result->hf_max_per_page);
+-		context.TryGetCurrentSetting("unsafe_disable_etag_checks", result->unsafe_disable_etag_checks);
+-		context.TryGetCurrentSetting("s3_version_id_pinning", result->s3_version_id_pinning);
+-		Value external_cache_enabled;
+-		if (context.IsClient() &&
+-		    context.TryGetCurrentUserSetting(EnableExternalFileCacheSetting::SettingIndex, external_cache_enabled) &&
+-		    external_cache_enabled.GetValue<bool>()) {
+-			result->override_response_cache_policy = true;
+-		}
+-
+ 		// The base set of headers for every request - a matching secret merges over these per key
+ 		Value extra_http_headers;
+ 		if (TryGetSetting("extra_http_headers", extra_http_headers)) {
+@@ -254,13 +240,13 @@ HTTPFileHandle::HTTPFileHandle(BaseFileSystem &fs, const OpenFileInfo &file, Fil
+ 
+ HTTPReadConfig HTTPFileHandle::BuildReadConfig() const {
+ 	auto captured = request_session->Capture();
+-	auto &params = captured.snapshot->Params();
++	auto &file_options = captured.snapshot->FileOptions();
+ 
+ 	HTTPReadConfig result;
+ 	result.etag = etag;
+-	result.validate_etag = !params.unsafe_disable_etag_checks;
++	result.validate_etag = !file_options.unsafe_disable_etag_checks;
+ 	result.auto_fallback_to_full_download =
+-	    auto_fallback_to_full_file_download && params.auto_fallback_to_full_download;
++	    auto_fallback_to_full_file_download && file_options.auto_fallback_to_full_download;
+ 	if (result.validate_etag && IsStrongETag(result.etag)) {
+ 		result.condition.type = HTTPReadConditionType::ETAG;
+ 		result.condition.value = result.etag;
+@@ -307,7 +293,8 @@ unique_ptr<HTTPFileHandle> HTTPFileSystem::CreateHandle(const OpenFileInfo &file
+ 			auto captured = request_session->Capture();
+ 			auto httpfs_params = captured.snapshot->Params();
+ 			httpfs_params.bearer_token = kv_secret.TryGetValue("token", true).ToString();
+-			request_session->TryPublish(captured.snapshot, make_shared_ptr<HTTPRequestSnapshot>(httpfs_params));
++			request_session->TryPublish(captured.snapshot, make_shared_ptr<HTTPRequestSnapshot>(
++			                                                   httpfs_params, captured.snapshot->FileOptions()));
+ 		}
+ 	}
+ 	return make_uniq<HTTPFileHandle>(*this, file, flags, std::move(request_session));
+@@ -881,7 +868,7 @@ optional<timestamp_t> HTTPFileSystem::ComputeCacheValidUntil(const HTTPHeaders &
+ void HTTPFileHandle::ApplyCachePolicy(const HTTPResponse &response, timestamp_t request_time,
+                                       timestamp_t response_time) {
+ 	auto request_snapshot = request_session->Capture().snapshot;
+-	if (request_snapshot->Params().override_response_cache_policy) {
++	if (request_snapshot->FileOptions().override_response_cache_policy) {
+ 		return;
+ 	}
+ 	auto response_valid_until = HTTPFileSystem::ComputeCacheValidUntil(response.headers, request_time, response_time);
+@@ -1127,7 +1114,7 @@ void HTTPFileHandle::InitializeFromCacheEntry(const HTTPMetadataCacheEntry &cach
+ 	etag = cache_entry.etag;
+ 	{
+ 		annotated_lock_guard<annotated_mutex> guard(cache_policy_lock);
+-		cache_valid_until = request_session->Capture().snapshot->Params().override_response_cache_policy
++		cache_valid_until = request_session->Capture().snapshot->FileOptions().override_response_cache_policy
+ 		                        ? optional<timestamp_t>()
+ 		                        : cache_entry.cache_valid_until;
+ 	}
+@@ -1153,20 +1140,22 @@ void HTTPFileHandle::InitializeRequestState(const OpenFileInfo &file, Context &c
+ 	buffer_allocator = BufferAllocator::Get(context);
+ 	auto captured = request_session->Capture();
+ 	auto snapshot_params = captured.snapshot->Params();
++	auto file_options = captured.snapshot->FileOptions();
+ 	{
+ 		optional_ptr<Context> cache_context;
+ 		if (context.IsClient()) {
+ 			cache_context = &context;
+ 		}
+ 		const auto validation = ExternalFileCacheUtil::GetCacheValidationMode(file, cache_context, database);
+-		snapshot_params.override_response_cache_policy =
+-		    snapshot_params.override_response_cache_policy || validation == CacheValidationMode::NO_VALIDATION;
++		file_options.override_response_cache_policy =
++		    file_options.override_response_cache_policy || validation == CacheValidationMode::NO_VALIDATION;
+ 	}
+ 	snapshot_params.state = HTTPState::TryGetState(context);
+ 	if (!snapshot_params.state) {
+ 		snapshot_params.state = make_shared_ptr<HTTPState>();
+ 	}
+-	auto publication = request_session->TryPublish(captured.snapshot, CreateRequestSnapshot(snapshot_params));
++	auto publication =
++	    request_session->TryPublish(captured.snapshot, CreateRequestSnapshot(snapshot_params, file_options));
+ 	auto &http_state = *publication.current.snapshot->Params().state;
+ 	file_state = http_state.GetFileState(path);
+ 
+@@ -1179,7 +1168,7 @@ bool HTTPFileHandle::TryInitializeRead(HTTPFileSystem &hfs, optional_ptr<HTTPMet
+ 		return false;
+ 	}
+ 	auto request_snapshot = request_session->Capture().snapshot;
+-	if (request_snapshot->Params().force_download) {
++	if (request_snapshot->FileOptions().force_download) {
+ 		FinalizeReadConfig();
+ 		auto cached_file = hfs.FullDownload(*this, GetReadConfig(), should_write_cache);
+ 		if (cached_file) {
+@@ -1212,7 +1201,8 @@ void HTTPFileHandle::InitializeFileInfo(HTTPFileSystem &hfs, optional_ptr<HTTPMe
+ 		auto request_snapshot = request_session->Capture().snapshot;
+ 		const auto has_cache_state = (request_snapshot->Params().state != nullptr) && (length == 0);
+ 		const auto always_download = force_full_download || result.range_not_supported;
+-		const auto meets_threshold = (length < request_snapshot->Params().force_download_threshold) && (length != 0);
++		const auto meets_threshold =
++		    (length < request_snapshot->FileOptions().force_download_threshold) && (length != 0);
+ 		const auto should_full_download = has_cache_state || meets_threshold || always_download;
+ 
+ 		if (should_full_download) {
+@@ -1250,8 +1240,9 @@ void HTTPFileHandle::Initialize(const OpenFileInfo &file, Context &context) {
+ 	}
+ }
+ 
+-shared_ptr<const HTTPRequestSnapshot> HTTPFileHandle::CreateRequestSnapshot(const HTTPFSParams &params) const {
+-	return make_shared_ptr<HTTPRequestSnapshot>(params);
++shared_ptr<const HTTPRequestSnapshot> HTTPFileHandle::CreateRequestSnapshot(const HTTPFSParams &params,
++                                                                            const HTTPFileOptions &file_options) const {
++	return make_shared_ptr<HTTPRequestSnapshot>(params, file_options);
+ }
+ 
+ HTTPFileHandle::~HTTPFileHandle() {
+diff --git a/src/include/http/http_file_options.hpp b/src/include/http/http_file_options.hpp
+new file mode 100644
+index 0000000..d6ced1c
+--- /dev/null
++++ b/src/include/http/http_file_options.hpp
+@@ -0,0 +1,26 @@
++#pragma once
++
++#include "duckdb/common/common.hpp"
++
++namespace duckdb {
++
++class Context;
++
++struct HTTPFileOptions {
++	void Initialize(Context &context);
++
++	static constexpr uint64_t DEFAULT_HF_MAX_PER_PAGE = 0;
++	static constexpr bool DEFAULT_FORCE_DOWNLOAD = false;
++	static constexpr bool AUTO_FALLBACK_TO_FULL_DOWNLOAD = true;
++
++	bool force_download = DEFAULT_FORCE_DOWNLOAD;
++	idx_t force_download_threshold = 0;
++	bool auto_fallback_to_full_download = AUTO_FALLBACK_TO_FULL_DOWNLOAD;
++	idx_t hf_max_per_page = DEFAULT_HF_MAX_PER_PAGE;
++	bool unsafe_disable_etag_checks {false};
++	bool s3_version_id_pinning {false};
++	//! Ignore response freshness when validation is disabled or legacy cache reuse is requested.
++	bool override_response_cache_policy {false};
++};
++
++} // namespace duckdb
+diff --git a/src/include/http/http_request_session.hpp b/src/include/http/http_request_session.hpp
+index 7edc8d3..af3a531 100644
+--- a/src/include/http/http_request_session.hpp
++++ b/src/include/http/http_request_session.hpp
+@@ -6,6 +6,7 @@
+ #include "duckdb/common/mutex.hpp"
+ #include "duckdb/common/shared_ptr.hpp"
+ #include "http/httpfs_client.hpp"
++#include "http/http_file_options.hpp"
+ 
+ namespace duckdb {
+ 
+@@ -27,7 +28,7 @@ struct HTTPSessionRequest {
+ };
+ 
+ struct HTTPRequestSnapshot {
+-	explicit HTTPRequestSnapshot(const HTTPFSParams &params,
++	explicit HTTPRequestSnapshot(const HTTPFSParams &params, const HTTPFileOptions &file_options_p = {},
+ 	                             HTTPRequestSnapshotType type_p = HTTPRequestSnapshotType::HTTP);
+ 	virtual ~HTTPRequestSnapshot();
+ 
+@@ -36,6 +37,9 @@ public:
+ 	const HTTPFSParams &Params() const {
+ 		return params;
+ 	}
++	const HTTPFileOptions &FileOptions() const {
++		return file_options;
++	}
+ 
+ 	template <class TARGET>
+ 	TARGET &Cast() {
+@@ -59,6 +63,8 @@ public:
+ 
+ private:
+ 	const HTTPFSParams params;
++	//! Captured for the file or listing, unchanged by credential refresh.
++	const HTTPFileOptions file_options;
+ };
+ 
+ struct CapturedHTTPRequestSnapshot {
+diff --git a/src/include/http/httpfs.hpp b/src/include/http/httpfs.hpp
+index 24e9613..05dabc7 100644
+--- a/src/include/http/httpfs.hpp
++++ b/src/include/http/httpfs.hpp
+@@ -99,7 +99,8 @@ public:
+ 	void Close() override;
+ 
+ protected:
+-	virtual shared_ptr<const HTTPRequestSnapshot> CreateRequestSnapshot(const HTTPFSParams &params) const;
++	virtual shared_ptr<const HTTPRequestSnapshot> CreateRequestSnapshot(const HTTPFSParams &params,
++	                                                                    const HTTPFileOptions &file_options) const;
+ 	virtual HTTPReadConfig BuildReadConfig() const;
+ 	virtual HTTPObjectVersion ReadObjectVersion(const HTTPHeaders &headers) const;
+ 	//! Discover file metadata, retaining the request outcome if a full download is needed.
+diff --git a/src/include/http/httpfs_client.hpp b/src/include/http/httpfs_client.hpp
+index b61fa86..77ed000 100644
+--- a/src/include/http/httpfs_client.hpp
++++ b/src/include/http/httpfs_client.hpp
+@@ -59,25 +59,14 @@ public:
+ 
+ public:
+ 	static constexpr bool DEFAULT_ENABLE_SERVER_CERT_VERIFICATION = false;
+-	static constexpr uint64_t DEFAULT_HF_MAX_PER_PAGE = 0;
+-	static constexpr bool DEFAULT_FORCE_DOWNLOAD = false;
+-	static constexpr bool AUTO_FALLBACK_TO_FULL_DOWNLOAD = true;
+ 
+ 	//! Runtime parameters owned by HTTPFS; browser clients consume only the HTTPParams base.
+-	bool force_download = DEFAULT_FORCE_DOWNLOAD;
+-	bool auto_fallback_to_full_download = AUTO_FALLBACK_TO_FULL_DOWNLOAD;
+ 	bool enable_server_cert_verification = DEFAULT_ENABLE_SERVER_CERT_VERIFICATION;
+ 	bool enable_curl_server_cert_verification = true;
+-	idx_t hf_max_per_page = DEFAULT_HF_MAX_PER_PAGE;
+ 	string ca_cert_file;
+ 	string bearer_token;
+-	bool unsafe_disable_etag_checks {false};
+-	bool s3_version_id_pinning {false};
+-	//! Ignore response freshness when validation is disabled or legacy cache reuse is requested.
+-	bool override_response_cache_policy {false};
+ 	shared_ptr<HTTPState> state;
+ 	string user_agent = {""};
+-	idx_t force_download_threshold = 0;
+ 
+ private:
+ 	friend class HTTPFSUtil;
+diff --git a/src/include/s3/s3_request.hpp b/src/include/s3/s3_request.hpp
+index febd97a..d271274 100644
+--- a/src/include/s3/s3_request.hpp
++++ b/src/include/s3/s3_request.hpp
+@@ -91,7 +91,8 @@ private:
+ 
+ struct S3RequestSnapshot : public HTTPRequestSnapshot {
+ public:
+-	S3RequestSnapshot(const HTTPFSParams &http_params, const S3AuthParams &auth_params_p, OpenFileInfo file_p,
++	S3RequestSnapshot(const HTTPFSParams &http_params, const HTTPFileOptions &file_options,
++	                  const S3AuthParams &auth_params_p, OpenFileInfo file_p,
+ 	                  weak_ptr<ClientContext> client_context_p = {}, bool credential_refresh_enabled_p = true,
+ 	                  bool region_redirected_p = false, idx_t credential_generation_p = 0,
+ 	                  optional<S3MultipartUploadPolicy> multipart_upload_policy_p = {});
+@@ -103,6 +104,8 @@ public:
+ 	shared_ptr<S3RequestSnapshot> Copy() const;
+ 	//! A copy of this snapshot with different HTTP parameters, carrying every other field over
+ 	shared_ptr<S3RequestSnapshot> Copy(const HTTPFSParams &http_params) const;
++	//! A copy with the file options finalized during handle initialization.
++	shared_ptr<S3RequestSnapshot> Copy(const HTTPFSParams &http_params, const HTTPFileOptions &file_options) const;
+ 
+ public:
+ 	static constexpr HTTPRequestSnapshotType TYPE = HTTPRequestSnapshotType::S3;
+diff --git a/src/include/s3/s3fs.hpp b/src/include/s3/s3fs.hpp
+index 833e046..f00151b 100644
+--- a/src/include/s3/s3fs.hpp
++++ b/src/include/s3/s3fs.hpp
+@@ -71,7 +71,8 @@ public:
+ 	void AbortUpload();
+ 
+ protected:
+-	shared_ptr<const HTTPRequestSnapshot> CreateRequestSnapshot(const HTTPFSParams &params) const override;
++	shared_ptr<const HTTPRequestSnapshot> CreateRequestSnapshot(const HTTPFSParams &params,
++	                                                            const HTTPFileOptions &file_options) const override;
+ 	HTTPReadConfig BuildReadConfig() const override;
+ 	HTTPObjectVersion ReadObjectVersion(const HTTPHeaders &headers) const override;
+ 	void InitializeFromCacheEntry(const HTTPMetadataCacheEntry &cache_entry) override;
+diff --git a/src/s3/s3_request.cpp b/src/s3/s3_request.cpp
+index d884145..9d26e4d 100644
+--- a/src/s3/s3_request.cpp
++++ b/src/s3/s3_request.cpp
+@@ -463,6 +463,9 @@ S3RefreshableHTTPParams S3RequestExecutor::ReadRefreshableHTTPParams(HTTPFSUtil
+                                                                      const OpenFileInfo &file) {
+ 	FileLookupInfo info(file);
+ 	auto params = HTTPFSUtil::InitializeRawParameters(http_util, context, info);
++	// Validate current file settings without replacing the captured options.
++	HTTPFileOptions file_options;
++	file_options.Initialize(context);
+ 	return S3RefreshableHTTPParams(*params);
+ }
+ 
+@@ -898,12 +901,12 @@ HTTPException S3RequestUtil::GetRequestError(const S3RequestContext &request_con
+ 	return error;
+ }
+ 
+-S3RequestSnapshot::S3RequestSnapshot(const HTTPFSParams &http_params, const S3AuthParams &auth_params_p,
+-                                     OpenFileInfo file_p, weak_ptr<ClientContext> client_context_p,
+-                                     bool credential_refresh_enabled_p, bool region_redirected_p,
+-                                     idx_t credential_generation_p,
++S3RequestSnapshot::S3RequestSnapshot(const HTTPFSParams &http_params, const HTTPFileOptions &file_options,
++                                     const S3AuthParams &auth_params_p, OpenFileInfo file_p,
++                                     weak_ptr<ClientContext> client_context_p, bool credential_refresh_enabled_p,
++                                     bool region_redirected_p, idx_t credential_generation_p,
+                                      optional<S3MultipartUploadPolicy> multipart_upload_policy_p)
+-    : HTTPRequestSnapshot(http_params, TYPE), auth_params(auth_params_p), file(std::move(file_p)),
++    : HTTPRequestSnapshot(http_params, file_options, TYPE), auth_params(auth_params_p), file(std::move(file_p)),
+       client_context(std::move(client_context_p)), credential_refresh_enabled(credential_refresh_enabled_p),
+       region_redirected(region_redirected_p), credential_generation(credential_generation_p),
+       multipart_upload_policy(std::move(multipart_upload_policy_p)) {
+@@ -914,7 +917,12 @@ shared_ptr<S3RequestSnapshot> S3RequestSnapshot::Copy() const {
+ }
+ 
+ shared_ptr<S3RequestSnapshot> S3RequestSnapshot::Copy(const HTTPFSParams &http_params) const {
+-	return make_shared_ptr<S3RequestSnapshot>(http_params, auth_params, file, client_context,
++	return Copy(http_params, FileOptions());
++}
++
++shared_ptr<S3RequestSnapshot> S3RequestSnapshot::Copy(const HTTPFSParams &http_params,
++                                                      const HTTPFileOptions &file_options) const {
++	return make_shared_ptr<S3RequestSnapshot>(http_params, file_options, auth_params, file, client_context,
+ 	                                          credential_refresh_enabled, region_redirected, credential_generation,
+ 	                                          multipart_upload_policy);
+ }
+@@ -1158,9 +1166,9 @@ shared_ptr<HTTPRequestSession> S3RequestExecutor::CreateSession(Context &context
+ 		weak_context = client_context->shared_from_this();
+ 	}
+ 	auto captured = request_session->Capture();
+-	request_session->TryPublish(captured.snapshot,
+-	                            make_shared_ptr<S3RequestSnapshot>(captured.snapshot->Params(), auth_params, file,
+-	                                                               std::move(weak_context), refresh_enabled));
++	request_session->TryPublish(captured.snapshot, make_shared_ptr<S3RequestSnapshot>(
++	                                                   captured.snapshot->Params(), captured.snapshot->FileOptions(),
++	                                                   auth_params, file, std::move(weak_context), refresh_enabled));
+ 	return request_session;
+ }
+ 
+diff --git a/src/s3/s3fs.cpp b/src/s3/s3fs.cpp
+index 80729fb..b732d8e 100644
+--- a/src/s3/s3fs.cpp
++++ b/src/s3/s3fs.cpp
+@@ -43,9 +43,9 @@ S3FileHandle::S3FileHandle(BaseFileSystem &fs, const OpenFileInfo &file, FileOpe
+ 	}
+ 	auto captured = request_session->Capture();
+ 	request_session->TryPublish(captured.snapshot,
+-	                            make_shared_ptr<S3RequestSnapshot>(captured.snapshot->Params(), auth_params_p, file,
+-	                                                               weak_ptr<ClientContext>(), true, false, 0,
+-	                                                               std::move(multipart_upload_policy)));
++	                            make_shared_ptr<S3RequestSnapshot>(
++	                                captured.snapshot->Params(), captured.snapshot->FileOptions(), auth_params_p, file,
++	                                weak_ptr<ClientContext>(), true, false, 0, std::move(multipart_upload_policy)));
+ 	auto_fallback_to_full_file_download = false;
+ 	if (flags.OpenForReading() && flags.OpenForWriting()) {
+ 		throw NotImplementedException("Cannot open an HTTP file for both reading and writing");
+@@ -73,7 +73,7 @@ HTTPReadConfig S3FileHandle::BuildReadConfig() const {
+ 			result.condition.value = GetObjectVersion().GetValue();
+ 			result.validate_etag = false;
+ 		}
+-	} else if (request_session->Capture().snapshot->Params().s3_version_id_pinning) {
++	} else if (request_session->Capture().snapshot->FileOptions().s3_version_id_pinning) {
+ 		result.object_version = GetObjectVersion();
+ 	}
+ 	if (result.object_version.IsSet()) {
+@@ -89,7 +89,7 @@ HTTPObjectVersion S3FileHandle::ReadObjectVersion(const HTTPHeaders &headers) co
+ 	auto captured = request_session->Capture();
+ 	auto version = captured.snapshot->Cast<S3RequestSnapshot>().auth_params.GetProvider().ReadObjectVersion(headers);
+ 	if (version.GetType() == HTTPObjectVersionType::S3_VERSION_ID &&
+-	    !captured.snapshot->Params().s3_version_id_pinning) {
++	    !captured.snapshot->FileOptions().s3_version_id_pinning) {
+ 		return {};
+ 	}
+ 	return version;
+@@ -102,10 +102,11 @@ string S3FileSystem::GetVersionTag(FileHandle &handle) {
+ 	    s3_handle.GetObjectVersion(), s3_handle.etag);
+ }
+ 
+-shared_ptr<const HTTPRequestSnapshot> S3FileHandle::CreateRequestSnapshot(const HTTPFSParams &params) const {
++shared_ptr<const HTTPRequestSnapshot> S3FileHandle::CreateRequestSnapshot(const HTTPFSParams &params,
++                                                                          const HTTPFileOptions &file_options) const {
+ 	auto captured = request_session->Capture();
+ 	auto &s3_snapshot = captured.snapshot->Cast<S3RequestSnapshot>();
+-	return s3_snapshot.Copy(params);
++	return s3_snapshot.Copy(params, file_options);
+ }
+ 
+ S3FileHandle::~S3FileHandle() = default;
+diff --git a/test/unittest/http/browser_adapter_test.cpp b/test/unittest/http/browser_adapter_test.cpp
+index 8b90bb5..4f8fdfd 100644
+--- a/test/unittest/http/browser_adapter_test.cpp
++++ b/test/unittest/http/browser_adapter_test.cpp
+@@ -84,7 +84,7 @@ TEST_CASE("HTTPFS owns browser parameters and preserves its provider", "[httpfs]
+ 		auto session = HTTPRequestSession::Create(context, &info);
+ 		auto snapshot = session->Capture().snapshot;
+ 		REQUIRE(&snapshot->Params().http_util == &adapter);
+-		REQUIRE(snapshot->Params().force_download_threshold == 123);
++		REQUIRE(snapshot->FileOptions().force_download_threshold == 123);
+ 		REQUIRE(snapshot->Params().extra_headers.at("X-Setting") == "setting");
+ 		REQUIRE(snapshot->Params().extra_headers.at("X-Secret") == "secret");
+ 		REQUIRE(snapshot->Params().VerifyServerCertificate());
+diff --git a/test/unittest/http/http_request_session_test.cpp b/test/unittest/http/http_request_session_test.cpp
+index cf8250f..7ef7d8c 100644
+--- a/test/unittest/http/http_request_session_test.cpp
++++ b/test/unittest/http/http_request_session_test.cpp
+@@ -242,12 +242,13 @@ TEST_CASE("HTTP request snapshots copy HTTPFS parameters through one source", "[
+ 	params.http_proxy_password = "password";
+ 	params.user_agent = "snapshot-agent";
+ 	params.extra_headers["X-Snapshot"] = "present";
+-	params.force_download = true;
+-	params.force_download_threshold = 42;
+-	params.hf_max_per_page = 99;
+ 	params.state = make_shared_ptr<HTTPState>();
++	HTTPFileOptions file_options;
++	file_options.force_download = true;
++	file_options.force_download_threshold = 42;
++	file_options.hf_max_per_page = 99;
+ 
+-	HTTPRequestSnapshot snapshot(params);
++	HTTPRequestSnapshot snapshot(params, file_options);
+ 	auto request = snapshot.CreateRequest();
+ 	REQUIRE(&request.params->http_util == &http_util);
+ 	REQUIRE(request.params->timeout == 17);
+@@ -263,9 +264,9 @@ TEST_CASE("HTTP request snapshots copy HTTPFS parameters through one source", "[
+ 	REQUIRE(request.configured_headers.extra_headers == params.extra_headers);
+ 	REQUIRE(request.headers.GetHeaderValue("User-Agent") == "snapshot-agent");
+ 	REQUIRE(request.headers.GetHeaderValue("X-Snapshot") == "present");
+-	REQUIRE(request.params->force_download);
+-	REQUIRE(request.params->force_download_threshold == 42);
+-	REQUIRE(request.params->hf_max_per_page == 99);
++	REQUIRE(snapshot.FileOptions().force_download);
++	REQUIRE(snapshot.FileOptions().force_download_threshold == 42);
++	REQUIRE(snapshot.FileOptions().hf_max_per_page == 99);
+ 	REQUIRE(request.params->state == params.state);
+ }
+ 
+diff --git a/test/unittest/http/range_read_test.cpp b/test/unittest/http/range_read_test.cpp
+index 66a9c05..4130d58 100644
+--- a/test/unittest/http/range_read_test.cpp
++++ b/test/unittest/http/range_read_test.cpp
+@@ -91,7 +91,8 @@ TEST_CASE("HTTP request results retain their request snapshot", "[httpfs][reques
+ 
+ 	auto params = captured.snapshot->Params();
+ 	params.user_agent = "new-session-agent";
+-	auto publication = hfh.request_session->TryPublish(captured.snapshot, make_shared_ptr<HTTPRequestSnapshot>(params));
++	auto publication = hfh.request_session->TryPublish(
++	    captured.snapshot, make_shared_ptr<HTTPRequestSnapshot>(params, captured.snapshot->FileOptions()));
+ 	REQUIRE(publication.published);
+ 	REQUIRE(result.captured.snapshot);
+ 	CHECK(result.captured.snapshot.get() == captured.snapshot.get());
+diff --git a/test/unittest/s3/s3_refresh_test.cpp b/test/unittest/s3/s3_refresh_test.cpp
+index f10b72f..f7eb1bc 100644
+--- a/test/unittest/s3/s3_refresh_test.cpp
++++ b/test/unittest/s3/s3_refresh_test.cpp
+@@ -782,6 +782,96 @@ TEST_CASE("HTTPFS reuses one S3 credential refresh across stale handles", "[http
+ 	RunMultipleStaleHandlesSingleRefreshScenario();
+ }
+ 
++TEST_CASE("S3 credential refresh preserves captured file options", "[httpfs][s3][refresh][request-session]") {
++	MockS3ServerConfig config;
++	config.auth.refresh_target = MockS3RefreshTarget::RANGE_GET;
++	config.metadata.version_id = "captured-version";
++	config.metadata.version_on_head = true;
++	config.metadata.get_response_headers = {{"Cache-Control", "no-store"}};
++	MockS3Server server(std::move(config));
++	DuckDB db(nullptr);
++	Connection con(db);
++	auto test_id = S3TestHelper::ConfigureRefresh(db, con, server, "curl", false);
++	S3TestHelper::RequireQueryOk(con, "SET force_download_threshold=0");
++	S3TestHelper::RequireQueryOk(con, "SET auto_fallback_to_full_download=false");
++	S3TestHelper::RequireQueryOk(con, "SET hf_max_per_page=7");
++	S3TestHelper::RequireQueryOk(con, "SET s3_version_id_pinning=true");
++	S3TestHelper::RequireQueryOk(con, "SET validate_external_file_cache='NO_VALIDATION'");
++	S3TestHelper::RequireQueryOk(con, "BEGIN TRANSACTION");
++	auto &fs = FileSystem::GetFileSystem(*con.context);
++	auto handle = fs.OpenFile(S3TestHelper::S3_PATH, FileFlags::FILE_FLAGS_READ | FileFlags::FILE_FLAGS_DIRECT_IO);
++	auto &s3_handle = handle->Cast<S3FileHandle>();
++	auto captured = s3_handle.request_session->Capture();
++
++	S3TestHelper::RequireQueryOk(con, "SET force_download=true");
++	S3TestHelper::RequireQueryOk(con, "SET force_download_threshold=1024");
++	S3TestHelper::RequireQueryOk(con, "SET auto_fallback_to_full_download=true");
++	S3TestHelper::RequireQueryOk(con, "SET hf_max_per_page=9");
++	S3TestHelper::RequireQueryOk(con, "SET unsafe_disable_etag_checks=true");
++	S3TestHelper::RequireQueryOk(con, "SET s3_version_id_pinning=false");
++	S3TestHelper::RequireQueryOk(con, "SET validate_external_file_cache='VALIDATE_ALL'");
++	char buffer = '\0';
++	handle->Read(*con.context, &buffer, 1, 0);
++	REQUIRE(buffer == 'a');
++	REQUIRE_FALSE(s3_handle.GetCacheValidUntil().has_value());
++
++	auto refreshed = s3_handle.request_session->Capture();
++	REQUIRE(refreshed.snapshot != captured.snapshot);
++	for (const auto &snapshot : {captured.snapshot, refreshed.snapshot}) {
++		const auto &options = snapshot->FileOptions();
++		CHECK_FALSE(options.force_download);
++		CHECK(options.force_download_threshold == 0);
++		CHECK_FALSE(options.auto_fallback_to_full_download);
++		CHECK(options.hf_max_per_page == 7);
++		CHECK_FALSE(options.unsafe_disable_etag_checks);
++		CHECK(options.s3_version_id_pinning);
++		CHECK(options.override_response_cache_policy);
++	}
++	auto observations = server.Observations();
++	INFO(MockS3DescribeObservations(observations));
++	REQUIRE(MockS3HasObservation(observations, "GET", S3TestHelper::STALE_KEY_ID, 403, "bytes=0-0"));
++	REQUIRE(MockS3HasObservation(observations, "GET", S3TestHelper::FRESH_KEY_ID, 206, "bytes=0-0"));
++	for (const auto &observation : observations) {
++		if (observation.method == "GET") {
++			CHECK(observation.version_id == "captured-version");
++		}
++	}
++	S3TestHelper::AssertSingleRefresh(test_id);
++	S3TestHelper::RequireQueryOk(con, "COMMIT");
++}
++
++TEST_CASE("S3 credential refresh rejects NULL file options", "[httpfs][s3][refresh][request-session]") {
++	MockS3ServerConfig config;
++	config.auth.refresh_target = MockS3RefreshTarget::RANGE_GET;
++	MockS3Server server(std::move(config));
++	DuckDB db(nullptr);
++	Connection con(db);
++	auto test_id = S3TestHelper::ConfigureRefresh(db, con, server, "curl", false);
++	S3TestHelper::RequireQueryOk(con, "SET force_download_threshold=0");
++	S3TestHelper::RequireQueryOk(con, "BEGIN TRANSACTION");
++	auto &fs = FileSystem::GetFileSystem(*con.context);
++	auto handle = fs.OpenFile(S3TestHelper::S3_PATH, FileFlags::FILE_FLAGS_READ | FileFlags::FILE_FLAGS_DIRECT_IO);
++	REQUIRE(handle);
++	auto session = handle->Cast<S3FileHandle>().request_session;
++	auto captured = session->Capture();
++	REQUIRE_FALSE(captured.snapshot->FileOptions().force_download);
++
++	S3TestHelper::RequireQueryOk(con, "SET force_download=NULL");
++	char buffer = '\0';
++	CHECK_THROWS_WITH(handle->Read(*con.context, &buffer, 1, 0),
++	                  Catch::Contains("Calling GetValueInternal on a value that is NULL"));
++	CHECK(session->Capture().snapshot == captured.snapshot);
++	CHECK_FALSE(captured.snapshot->FileOptions().force_download);
++	CHECK(captured.snapshot->FileOptions().force_download_threshold == 0);
++
++	auto observations = server.Observations();
++	INFO(MockS3DescribeObservations(observations));
++	CHECK(MockS3HasObservation(observations, "GET", S3TestHelper::STALE_KEY_ID, 403, "bytes=0-0"));
++	CHECK_FALSE(S3TestHelper::HasRequestWithKey(observations, S3TestHelper::FRESH_KEY_ID));
++	S3TestHelper::AssertNoRefresh(test_id);
++	S3TestHelper::RequireQueryOk(con, "ROLLBACK");
++}
++
+ TEST_CASE("S3 credential publication is independent from client invalidation", "[httpfs][s3][refresh]") {
+ 	SECTION("httplib") {
+ 		RunRefreshPublicationScenario("httplib", true, false);
+diff --git a/test/unittest/s3/s3_request_test.cpp b/test/unittest/s3/s3_request_test.cpp
+index 24b7a75..4d2ed6b 100644
+--- a/test/unittest/s3/s3_request_test.cpp
++++ b/test/unittest/s3/s3_request_test.cpp
+@@ -1883,7 +1883,8 @@ TEST_CASE("GCS generation URL validation and signing", "[httpfs][s3][gcs-generat
+ 
+ 	HTTPFSUtil http_util;
+ 	HTTPFSParams params(http_util);
+-	auto snapshot = make_shared_ptr<S3RequestSnapshot>(params, auth, path, weak_ptr<ClientContext>(), false);
++	auto snapshot =
++	    make_shared_ptr<S3RequestSnapshot>(params, HTTPFileOptions(), auth, path, weak_ptr<ClientContext>(), false);
+ 	HTTPRequestSession session(snapshot);
+ 	::AESStateSSLFactory encryption_util;
+ 	for (const auto operation : {S3RequestOperation::HEAD_OBJECT, S3RequestOperation::GET_OBJECT}) {
+@@ -1909,7 +1910,8 @@ TEST_CASE("GCS generation conditions are owned and omitted from HMAC requests",
+ 	auto parsed = S3Url::Parse(path, auth);
+ 	HTTPFSUtil http_util;
+ 	HTTPFSParams params(http_util);
+-	auto snapshot = make_shared_ptr<S3RequestSnapshot>(params, auth, path, weak_ptr<ClientContext>(), false);
++	auto snapshot =
++	    make_shared_ptr<S3RequestSnapshot>(params, HTTPFileOptions(), auth, path, weak_ptr<ClientContext>(), false);
+ 	HTTPRequestSession session(snapshot);
+ 	::AESStateSSLFactory encryption_util;
+ 	S3RequestSpec spec {path, S3RequestOperation::GET_OBJECT, {}, "", "", ""};
+@@ -2151,8 +2153,8 @@ TEST_CASE("S3 rejects configured header conflicts before request dispatch", "[ht
+ 	config.credentials.access_key_id = "key";
+ 	config.credentials.secret_access_key = "secret";
+ 	auto auth_params = ResolveTestAuth(std::move(config));
+-	auto snapshot = make_shared_ptr<S3RequestSnapshot>(http_params, auth_params, OpenFileInfo("s3://bucket/key"),
+-	                                                   weak_ptr<ClientContext>(), false);
++	auto snapshot = make_shared_ptr<S3RequestSnapshot>(
++	    http_params, HTTPFileOptions(), auth_params, OpenFileInfo("s3://bucket/key"), weak_ptr<ClientContext>(), false);
+ 	HTTPRequestSession session(snapshot);
+ 	::AESStateSSLFactory encryption_util;
+ 	idx_t request_count = 0;
+@@ -2256,8 +2258,9 @@ TEST_CASE("S3 region correction retains spent retries", "[httpfs][s3][retry][sha
+ 		params.retry_wait_ms = 0;
+ 		auto config = TestAuthConfig();
+ 		config.credentials.region = "us-east-1";
+-		auto snapshot = make_shared_ptr<S3RequestSnapshot>(
+-		    params, ResolveTestAuth(config), OpenFileInfo("s3://bucket/key"), weak_ptr<ClientContext>(), false);
++		auto snapshot =
++		    make_shared_ptr<S3RequestSnapshot>(params, HTTPFileOptions(), ResolveTestAuth(config),
++		                                       OpenFileInfo("s3://bucket/key"), weak_ptr<ClientContext>(), false);
+ 		HTTPRequestSession session(snapshot);
+ 		::AESStateSSLFactory encryption_util;
+ 		S3RequestSpec spec {"s3://bucket/key", S3RequestOperation::LIST_OBJECTS, {}, "", "", ""};
+@@ -2312,8 +2315,9 @@ TEST_CASE("S3 repairs share core's correction limit", "[httpfs][s3][retry][share
+ 	config.credentials.region = "us-east-1";
+ 	config.credentials.access_key_id = "key-0";
+ 	config.credentials.secret_access_key = "secret";
+-	auto snapshot = make_shared_ptr<S3RequestSnapshot>(params, ResolveTestAuth(config), OpenFileInfo("s3://bucket/key"),
+-	                                                   weak_ptr<ClientContext>(), false);
++	auto snapshot =
++	    make_shared_ptr<S3RequestSnapshot>(params, HTTPFileOptions(), ResolveTestAuth(config),
++	                                       OpenFileInfo("s3://bucket/key"), weak_ptr<ClientContext>(), false);
+ 	HTTPRequestSession session(snapshot);
+ 	::AESStateSSLFactory encryption_util;
+ 	S3RequestSpec spec {"s3://bucket/key", S3RequestOperation::GET_OBJECT, {}, "", "", ""};
+@@ -2539,8 +2543,9 @@ TEST_CASE("Overlapping S3 operations have independent retry budgets", "[httpfs][
+ 	HTTPFSParams params(http_util);
+ 	params.retries = 2;
+ 	params.retry_wait_ms = 0;
+-	auto snapshot = make_shared_ptr<S3RequestSnapshot>(
+-	    params, ResolveTestAuth(TestAuthConfig()), OpenFileInfo("s3://bucket/key"), weak_ptr<ClientContext>(), false);
++	auto snapshot =
++	    make_shared_ptr<S3RequestSnapshot>(params, HTTPFileOptions(), ResolveTestAuth(TestAuthConfig()),
++	                                       OpenFileInfo("s3://bucket/key"), weak_ptr<ClientContext>(), false);
+ 	HTTPRequestSession session(snapshot);
+ 	::AESStateSSLFactory encryption_util;
+ 	S3RequestSpec spec {"s3://bucket/key", S3RequestOperation::LIST_OBJECTS, {}, "", "", ""};
+@@ -2571,8 +2576,8 @@ TEST_CASE("S3 request error context belongs to the final attempt", "[httpfs][s3]
+ 	config.credentials.region = "request-region";
+ 	config.endpoint = "s3.request-region.amazonaws.com";
+ 	auto auth_params = ResolveTestAuth(std::move(config));
+-	auto snapshot = make_shared_ptr<S3RequestSnapshot>(http_params, auth_params, OpenFileInfo("s3://bucket/key"),
+-	                                                   weak_ptr<ClientContext>(), false);
++	auto snapshot = make_shared_ptr<S3RequestSnapshot>(
++	    http_params, HTTPFileOptions(), auth_params, OpenFileInfo("s3://bucket/key"), weak_ptr<ClientContext>(), false);
+ 	HTTPRequestSession session(snapshot);
+ 	::AESStateSSLFactory encryption_util;
+ 	S3RequestSpec spec {"s3://bucket/key?s3_secret_access_key=hidden",
+diff --git a/test/unittest/s3/s3_url_parameters_test.cpp b/test/unittest/s3/s3_url_parameters_test.cpp
+index 7cfeee3..b94df5d 100644
+--- a/test/unittest/s3/s3_url_parameters_test.cpp
++++ b/test/unittest/s3/s3_url_parameters_test.cpp
+@@ -381,8 +381,8 @@ TEST_CASE("S3 URL policy preserves the configured HTTP redirect setting", "[http
+ 			HTTPFSUtil http_util;
+ 			HTTPFSParams http_params(http_util);
+ 			http_params.follow_location = follow_location;
+-			auto snapshot =
+-			    make_shared_ptr<S3RequestSnapshot>(http_params, params, path, weak_ptr<ClientContext>(), false);
++			auto snapshot = make_shared_ptr<S3RequestSnapshot>(http_params, HTTPFileOptions(), params, path,
++			                                                   weak_ptr<ClientContext>(), false);
+ 			HTTPRequestSession session(snapshot);
+ 			::AESStateSSLFactory encryption_util;
+ 			S3RequestSpec spec {path, S3RequestOperation::GET_OBJECT};
