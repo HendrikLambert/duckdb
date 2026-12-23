@@ -1,20 +1,51 @@
 module: http request
 
 #-----------------------------------------------------------------------------------------------------------------------
+# Enums
+#-----------------------------------------------------------------------------------------------------------------------
+enums:
+  HTTP_RESPONSE_ACTION:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-23"]
+    description: |
+      Controls response delivery for the current HTTP attempt. Each attempt starts with `HTTP_RESPONSE_ACTION_CONTINUE`.
+      Previously streamed bytes are not recovered by buffering.
+    values:
+      HTTP_RESPONSE_ACTION_CONTINUE:
+        value: 0
+        description: |
+          Continue through the content callback if one is registered, otherwise buffer the body. A content callback
+          returning this action does not retain its current chunk in the response.
+      HTTP_RESPONSE_ACTION_BUFFER:
+        value: 1
+        description: |
+          Buffer the current chunk and remaining body without further content callbacks for this attempt. When returned
+          from the headers callback, buffer from the start of the body.
+      HTTP_RESPONSE_ACTION_STOP:
+        value: 2
+        description: |
+          Stop further delivery, callbacks and HTTP attempts for this send. This does not establish success or
+          completeness, clear an independent failure or itself create an error.
+      HTTP_RESPONSE_ACTION_BUFFER_BOUNDED:
+        value: 3
+        description: |
+          Like `HTTP_RESPONSE_ACTION_BUFFER`, but retain at most 64 KiB of the buffered portion. Continue receiving and
+          discard excess bytes without stopping the transfer or suppressing retries.
+
+#-----------------------------------------------------------------------------------------------------------------------
 # Callbacks
 #-----------------------------------------------------------------------------------------------------------------------
 callbacks:
-  http_on_response_start:
+  http_on_headers:
     description: |
       Called once when a response's status and headers are available, before any body bytes are delivered, even if the
       body is empty. If another attempt produces a response, this callback runs again before that response's body, so
       the caller can reset its output. This callback does not establish that the transfer will complete. Its response
       view has retry stop reason `HTTP_RETRY_STOP_REASON_NONE`, since no retry has been refused.
 
-      Return true to continue or false to stop at the headers. On a stop, `[[http_request_send]]` succeeds with this
-      response's status and headers, without delivering or buffering the body. Reporting an error through `err` fails
-      the send with that error and no response, regardless of the return value. After a stop or an error, DuckDB makes
-      no further callbacks or attempts for this send.
+      Return a `[[HTTP_RESPONSE_ACTION]]` to choose how the body is delivered or stop at the headers. Reporting an error
+      through `err` fails `[[http_request_send]]` with that C API error and no response, regardless of the action. After
+      `HTTP_RESPONSE_ACTION_STOP` or an error, DuckDB makes no further callbacks or attempts for this send.
     parameters:
       response:
         type: http_response
@@ -22,21 +53,21 @@ callbacks:
       user_data:
         type: void
         indirection: 1
-        description: The pointer registered with `[[http_request_set_on_response_start]]`.
+        description: The pointer registered with `[[http_request_set_on_headers]]`.
       err:
         type: error_info
         indirection: 1
         description: A live error slot. Set `*err`'s code and optional text to report a failure. Do not destroy it.
-    return_type: bool
+    return_type: HTTP_RESPONSE_ACTION
 
   http_on_content:
     description: |
       Receives successive, nonempty chunks of the response body in order, including for HTTP error statuses. An empty
       body produces no calls. The bytes are borrowed only until the callback returns.
 
-      Return true to continue or false to stop successfully after this chunk. The stop and error rules are the same as
-      for `[[http_on_response_start]]`. A returned request-error result or a C API failure does not undo any output the
-      caller has already written.
+      Return a `[[HTTP_RESPONSE_ACTION]]` to continue streaming, buffer from this chunk or stop delivery. The stop and
+      error rules are the same as for `[[http_on_headers]]`. A returned request-error result or a C API failure does not
+      undo any output the caller has already written.
     parameters:
       data:
         type: void
@@ -55,7 +86,7 @@ callbacks:
         type: error_info
         indirection: 1
         description: A live error slot. Set `*err`'s code and optional text to report a failure. Do not destroy it.
-    return_type: bool
+    return_type: HTTP_RESPONSE_ACTION
 
 #-----------------------------------------------------------------------------------------------------------------------
 # Functions
@@ -198,12 +229,12 @@ functions:
           `[[error_info_destroy]]`.
     return_type: ERROR
 
-  http_request_set_on_response_start:
+  http_request_set_on_headers:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-11-24"]
     description: |
-      Sets the callback that receives the status and headers. Setting this callback does not change how the body is
-      delivered.
+      Sets the callback that receives the status and headers. Its returned action selects body delivery for that
+      attempt, as described by `[[HTTP_RESPONSE_ACTION]]`.
     role: setter
     belongs_to: http_request
     parameters:
@@ -211,7 +242,7 @@ functions:
         type: http_request
         description: The request.
       callback:
-        type: http_on_response_start
+        type: http_on_headers
         description: The callback, or NULL to clear it.
       user_data:
         type: void
@@ -228,8 +259,9 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-11-24"]
     description: |
-      Sets the callback that receives body bytes instead of buffering them in the response. Clearing it restores
-      buffered delivery. This callback can be set without a response-start callback.
+      Sets the callback that receives body bytes while the delivery action is `HTTP_RESPONSE_ACTION_CONTINUE`. Without
+      this callback, body bytes are buffered instead. Either delivery callback can select buffering or stop delivery.
+      This callback can be set without a headers callback.
     role: setter
     belongs_to: http_request
     parameters:
@@ -290,12 +322,14 @@ functions:
 
       Without an attached budget, DuckDB settles the quota when the send ends using the final HTTP result and retry
       decision. A retry requested by the policy rejects the current attempt for quota settlement, even if the budget
-      refuses another attempt. A delivery callback stop uses the HTTP status, while callback errors and exceptions are
-      unsuccessful outcomes. An attached budget is only settled by `[[http_budget_finish]]`, not by this call.
+      refuses another attempt. After a delivery callback stop, settlement uses any request error before the HTTP status.
+      Callback errors and exceptions are unsuccessful outcomes. An attached budget is only settled by
+      `[[http_budget_finish]]`, not by this call.
 
-      Callbacks for this send run one at a time, before the call returns. They receive neither informational responses
-      nor redirects that DuckDB follows. They must not modify, resend or destroy the active request, or unwind across
-      the C boundary. Callback errors and exceptions terminate the send without another attempt.
+      Callback support depends on the HTTP provider and request method. Callbacks for this send run one at a time,
+      before the call returns. They receive neither informational responses nor redirects that DuckDB follows. They must
+      not modify, resend or destroy the active request, or unwind across the C boundary. Callback errors and exceptions
+      terminate the send without another attempt.
 
       A completed HTTP response returns `ERROR_NONE` with a response, even for HTTP error statuses such as `404` or
       `500`. A returned request or transport failure also returns `ERROR_NONE` with a response containing the request
@@ -304,10 +338,11 @@ functions:
       as diagnostics, not as a completed response. A request error takes precedence even over a status such as `200`.
       Field availability can differ by transport.
 
-      A response or content callback stop also returns `ERROR_NONE` with the response and request error type
-      `HTTP_REQUEST_ERROR_TYPE_NONE`, without further callbacks or attempts. If retry admission refuses another attempt,
-      the last result is returned under the same rules. `[[http_response_get_retry_stop_reason]]` reports only this
-      send's HTTP-local retry termination, not caller-side corrections or outer-loop termination.
+      A response or content callback stop follows the same result and error rules, without further callbacks or
+      attempts. It does not guarantee success, a complete body or `HTTP_REQUEST_ERROR_TYPE_NONE`. If retry admission
+      refuses another attempt, the last result is returned under the same rules.
+      `[[http_response_get_retry_stop_reason]]` reports only this send's HTTP-local retry termination, not caller-side
+      corrections or outer-loop termination.
 
       Invalid input, access failure, callback errors and terminal exceptions return a C API error with no response.
       Actual thrown exceptions follow that path even when their error code is a network code. Error-looking or

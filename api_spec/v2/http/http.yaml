@@ -145,18 +145,18 @@ handles:
       attempt and HTTP-local retry termination, not caller-side corrections or outer-loop outcomes. It owns its headers,
       buffered body, request error type and diagnostic message.
 
-      The result contains either a completed HTTP response, including error statuses, or a returned request error. Read
-      the type with `[[http_response_get_request_error_type]]` and the message with
+      The result can contain a completed HTTP response, including error statuses, or a returned request error. Read the
+      type with `[[http_response_get_request_error_type]]` and the message with
       `[[http_response_get_request_error_message]]`. A request error takes precedence over any available HTTP fields,
-      which are diagnostics rather than a completed response. A successful delivery callback stop also returns a result,
-      with no request error and without requiring a complete body.
+      which are diagnostics rather than a completed response. A delivery callback stop also returns a result, but does
+      not establish success or completeness, clear an independent failure or itself create an error.
 
       A provider borrows a mutable response while building it. The borrow ends when the provider callback returns.
       `[[http_request_send]]` gives the caller an owned const response. It can be read after the request and session are
       destroyed, including its error diagnostics, and the caller must destroy it with `[[http_response_destroy]]`.
 
-      `[[http_on_response_start]]` receives a const response. This view describes the current attempt, not the final
-      send result, and is valid only until the callback returns.
+      `[[http_on_headers]]` receives a const response. This view describes the current attempt, not the final send
+      result, and is valid only until the callback returns.
     cleanup_with: http_response_destroy
 
 #-----------------------------------------------------------------------------------------------------------------------

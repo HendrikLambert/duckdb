@@ -92,15 +92,13 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-11-24"]
     description: |
-      Borrows the available buffered response body as const bytes. The bytes remain valid until the body is replaced or
-      the response handle is no longer valid. An available empty body has size zero and a non-NULL data pointer.
+      Borrows the response's retained body as const bytes. The bytes remain valid until the body is replaced or the
+      response handle is no longer valid. An empty retained body has size zero and a non-NULL data pointer.
 
-      Returns `ERROR_INPUT_INVALID` with `*data` set to NULL and `*size` to zero when no buffered body is available: on
-      the response borrowed by `[[http_on_response_start]]`, when a content callback was set or delivery stopped at the
-      headers, or when a failed transfer retained no buffered body. Streaming delivery does not also buffer the body.
-
-      On a request-error result, any retained partial buffered body is diagnostic only, not a completed body. Its
-      availability can differ by transport. Already delivered bytes are not rolled back.
+      The buffer may be empty after streaming, a delivery stop or a request error. A content callback can switch to
+      buffering through `[[HTTP_RESPONSE_ACTION]]`, but previously streamed bytes are not recovered. Retained bytes need
+      not be a complete body and are diagnostic only on a request-error result. Already delivered bytes are not rolled
+      back.
     role: getter
     belongs_to: http_response
     parameters:
@@ -112,12 +110,12 @@ functions:
         indirection: 2
         const: true
         kind: OUT_BORROW
-        description: Receives a borrowed pointer to the available body, non-NULL even when empty. NULL when unavailable.
+        description: On success, receives a borrowed pointer to the retained bytes, non-NULL even when empty.
       size:
         type: idx
         indirection: 1
         kind: OUT
-        description: Receives the size of the available body in bytes, or zero when unavailable.
+        description: On success, receives the number of retained bytes, which may be zero.
       err:
         type: error_info
         indirection: 1
@@ -129,10 +127,10 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-14"]
     description: |
-      Reads the request error type contained in this result. A completed HTTP response and a successful delivery
-      callback stop have type `HTTP_REQUEST_ERROR_TYPE_NONE`, regardless of HTTP status or body completeness. A returned
-      request or transport failure has a non-NONE type even if status, headers or partial buffered body are available.
-      Those fields are diagnostic only and do not override the error.
+      Reads the request error type contained in this result. A completed HTTP response has type
+      `HTTP_REQUEST_ERROR_TYPE_NONE`, regardless of HTTP status. A delivery callback stop does not guarantee this type
+      or a complete body. A returned request or transport failure has a non-NONE type even if status, headers or partial
+      buffered body are available. Those fields are diagnostic only and do not override the error.
 
       The type is authoritative even when `[[http_response_get_request_error_message]]` returns an empty message. A
       contained request error is not a failure of this getter. On success, the getter returns `ERROR_NONE` for every
@@ -199,8 +197,8 @@ functions:
       - ["unstable", "v2.1.0", "2026-12-14"]
     description: |
       Reads the HTTP-local retry stop reason for this send. `HTTP_RETRY_STOP_REASON_NONE` means no requested retry was
-      refused, not that the response succeeded or is complete. This does not distinguish a successful delivery callback
-      stop or a retry policy decision not to retry.
+      refused, not that the response succeeded or is complete. This does not distinguish a delivery callback stop or a
+      retry policy decision not to retry.
 
       On views borrowed by delivery callbacks, returns `HTTP_RETRY_STOP_REASON_NONE`: retry admission has not yet
       refused a retry. The final send's retry stop reason is determined only when its HTTP retry loop ends. Caller
