@@ -1,6 +1,7 @@
 #include "catch.hpp"
 #include "test_exception_matcher.hpp"
 
+#include "duckdb/main/config.hpp"
 #include "duckdb/main/http/http_retry_budget.hpp"
 #include "duckdb/main/http/http_util.hpp"
 #include "duckdb/common/string_util.hpp"
@@ -1718,32 +1719,107 @@ TEST_CASE("Throttled HTTP retries back off from http_retry_throttled_wait_ms", "
 #endif
 }
 
-TEST_CASE("HTTP params take the throttled retry settings of the session", "[http]") {
-	DuckDB db(nullptr);
-	auto params = [](Connection &con) {
-		// A provider that replaces the built-in one (httpfs) reads secrets while it initializes the parameters, which
-		// takes a transaction
-		con.BeginTransaction();
-		auto result = HTTPUtil::Get(*con.context->db).InitializeParameters(*con.context, "http://localhost/");
-		con.Commit();
-		return result;
+TEST_CASE("HTTP params take common settings from client and database contexts", "[http]") {
+	DBConfig config;
+	config.options.load_extensions = false;
+	DuckDB db(nullptr, &config);
+	HTTPUtil http_util;
+	auto params = [&](Connection &con) {
+		return http_util.InitializeParameters(*con.context, "http://localhost/");
 	};
 	Connection con(db);
+	REQUIRE_NO_FAIL(con.Query("LOAD core_functions"));
 	auto defaults = params(con);
+	CHECK(defaults->timeout == 30);
+	CHECK(defaults->retries == 3);
+	CHECK(defaults->retry_wait_ms == 100);
+	CHECK(defaults->retry_backoff == 4);
+	CHECK(defaults->keep_alive);
+	CHECK(defaults->extra_headers.empty());
 	REQUIRE(defaults->retry_quota_throttled);
 	REQUIRE(defaults->retry_throttled_wait_ms == 0);
+	REQUIRE_NO_FAIL(con.Query("SET http_timeout = 17; SET http_retries = 2; SET http_retry_wait_ms = 25; "
+	                          "SET http_retry_backoff = 1.5; SET http_keep_alive = false; "
+	                          "SET SESSION extra_http_headers = MAP {'X-Session': 'local'}"));
 	REQUIRE_NO_FAIL(con.Query("SET http_retry_quota_throttled = false"));
 	REQUIRE_NO_FAIL(con.Query("SET http_retry_throttled_wait_ms = 1000"));
 	auto session = params(con);
+	CHECK(session->timeout == 17);
+	CHECK(session->retries == 2);
+	CHECK(session->retry_wait_ms == 25);
+	CHECK(session->retry_backoff == 1.5f);
+	CHECK_FALSE(session->keep_alive);
+	REQUIRE(session->extra_headers.size() == 1);
+	CHECK(session->extra_headers.at("X-Session") == "local");
 	REQUIRE_FALSE(session->retry_quota_throttled);
 	REQUIRE(session->retry_throttled_wait_ms == 1000);
 	// A plain SET is the session's own: another connection keeps the defaults
 	Connection other(db);
 	auto other_params = params(other);
+	CHECK(other_params->timeout == 30);
+	CHECK(other_params->retries == 3);
+	CHECK(other_params->retry_wait_ms == 100);
+	CHECK(other_params->retry_backoff == 4);
+	CHECK(other_params->keep_alive);
+	CHECK(other_params->extra_headers.empty());
 	REQUIRE(other_params->retry_quota_throttled);
 	REQUIRE(other_params->retry_throttled_wait_ms == 0);
 	// A global value reaches every session that has none of its own
+	REQUIRE_NO_FAIL(other.Query("SET GLOBAL http_timeout = 41; SET GLOBAL http_retries = 5; "
+	                            "SET GLOBAL http_retry_wait_ms = 50; SET GLOBAL http_retry_backoff = 2.5; "
+	                            "SET GLOBAL http_keep_alive = false; "
+	                            "SET extra_http_headers = MAP {'X-Global': 'global'}"));
 	REQUIRE_NO_FAIL(other.Query("SET GLOBAL http_retry_quota_throttled = false"));
+	REQUIRE_NO_FAIL(other.Query("SET GLOBAL http_retry_throttled_wait_ms = 2000"));
+	auto database_params = http_util.InitializeParameters(*db.instance, "http://localhost/");
+	CHECK(database_params->timeout == 41);
+	CHECK(database_params->retries == 5);
+	CHECK(database_params->retry_wait_ms == 50);
+	CHECK(database_params->retry_backoff == 2.5f);
+	CHECK_FALSE(database_params->keep_alive);
+	REQUIRE(database_params->extra_headers.size() == 1);
+	CHECK(database_params->extra_headers.at("X-Global") == "global");
+	CHECK_FALSE(database_params->retry_quota_throttled);
+	CHECK(database_params->retry_throttled_wait_ms == 2000);
 	Connection third(db);
-	REQUIRE_FALSE(params(third)->retry_quota_throttled);
+	auto inherited = params(third);
+	CHECK(inherited->timeout == database_params->timeout);
+	CHECK(inherited->retries == database_params->retries);
+	CHECK(inherited->retry_wait_ms == database_params->retry_wait_ms);
+	CHECK(inherited->retry_backoff == database_params->retry_backoff);
+	CHECK(inherited->keep_alive == database_params->keep_alive);
+	CHECK(inherited->extra_headers == database_params->extra_headers);
+	CHECK_FALSE(inherited->retry_quota_throttled);
+	CHECK(inherited->retry_throttled_wait_ms == 2000);
+	// Existing local overrides still win over the changed database settings.
+	auto still_local = params(con);
+	CHECK(still_local->timeout == session->timeout);
+	CHECK(still_local->extra_headers == session->extra_headers);
+	CHECK(still_local->retry_throttled_wait_ms == 1000);
+
+	for (const auto setting :
+	     {"http_timeout", "http_retries", "http_retry_wait_ms", "http_retry_backoff", "http_keep_alive"}) {
+		CAPTURE(setting);
+		REQUIRE_NO_FAIL(con.Query(StringUtil::Format("SET %s = NULL", setting)));
+		REQUIRE_THROWS_WITH(params(con), Catch::Contains("value that is NULL"));
+		REQUIRE_NO_FAIL(con.Query(StringUtil::Format("RESET %s", setting)));
+	}
+
+	DBConfig startup_config;
+	startup_config.options.load_extensions = false;
+	startup_config.SetOptionByName("http_timeout", Value::UBIGINT(23));
+	startup_config.SetOptionByName("extra_http_headers", Value::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR,
+	                                                                {Value("X-Startup")}, {Value("startup")}));
+	DBConfig invalid_config;
+	REQUIRE_THROWS_WITH(invalid_config.SetOptionByName("extra_http_headers", Value()),
+	                    Catch::Contains("NULL is not a valid option for extra_http_headers"));
+	REQUIRE_THROWS_WITH(invalid_config.SetOptionByName("extra_http_headers",
+	                                                   Value::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR,
+	                                                              {Value("X-Invalid")}, {Value(LogicalType::VARCHAR)})),
+	                    Catch::Contains("must not be NULL"));
+	DuckDB startup_db(nullptr, &startup_config);
+	auto startup_params = http_util.InitializeParameters(*startup_db.instance, "http://localhost/");
+	CHECK(startup_params->timeout == 23);
+	REQUIRE(startup_params->extra_headers.size() == 1);
+	CHECK(startup_params->extra_headers.at("X-Startup") == "startup");
 }

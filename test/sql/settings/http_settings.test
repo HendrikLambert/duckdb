@@ -1,0 +1,163 @@
+# name: test/sql/settings/http_settings.test
+# description: Common HTTP settings work without loading httpfs
+# group: [settings]
+
+require skip_reload
+
+statement ok
+SET autoload_known_extensions = false
+
+statement ok
+SET autoinstall_known_extensions = false
+
+query I
+SELECT count(*) FROM duckdb_extensions() WHERE extension_name = 'httpfs' AND loaded
+----
+0
+
+query TT
+SELECT name, input_type FROM duckdb_settings()
+WHERE name IN ('http_timeout', 'http_retries', 'http_retry_wait_ms', 'http_retry_backoff', 'http_keep_alive', 'extra_http_headers')
+ORDER BY name
+----
+extra_http_headers	MAP(VARCHAR, VARCHAR)
+http_keep_alive	BOOLEAN
+http_retries	UBIGINT
+http_retry_backoff	FLOAT
+http_retry_wait_ms	UBIGINT
+http_timeout	UBIGINT
+
+query IIIIII
+SELECT current_setting('http_timeout') = 30, current_setting('http_retries') = 3,
+       current_setting('http_retry_wait_ms') = 100, current_setting('http_retry_backoff') = 4,
+       current_setting('http_keep_alive'), current_setting('extra_http_headers') = MAP {}::MAP(VARCHAR, VARCHAR)
+----
+true	true	true	true	true	true
+
+# Plain SET is local for the scalar settings, global values remain visible to other connections.
+foreach setting http_timeout http_retries http_retry_wait_ms http_retry_backoff http_keep_alive
+
+statement ok
+SET VARIABLE original_http_setting = current_setting('{setting}')
+
+statement ok
+SET GLOBAL {setting} = 1
+
+statement ok
+SET {setting} = 0
+
+query I
+SELECT current_setting('{setting}')::INTEGER
+----
+0
+
+query I other
+SELECT current_setting('{setting}')::INTEGER
+----
+1
+
+statement ok
+RESET {setting}
+
+query I
+SELECT current_setting('{setting}')::INTEGER
+----
+1
+
+statement ok
+RESET GLOBAL {setting}
+
+query I
+SELECT current_setting('{setting}') = getvariable('original_http_setting')
+----
+true
+
+statement ok
+SET {setting} = NULL
+
+query I
+SELECT current_setting('{setting}') IS NULL
+----
+true
+
+statement ok
+RESET {setting}
+
+endloop
+
+foreach setting http_timeout http_retries http_retry_wait_ms
+
+statement error
+SET {setting} = -1
+----
+<REGEX>:.*out of range.*UINT64.*
+
+endloop
+
+# Extra headers default to global scope, with an optional connection-local override.
+statement ok
+SET extra_http_headers = MAP {'X-Global': 'global'}
+
+query I other
+SELECT current_setting('extra_http_headers') = MAP {'X-Global': 'global'}
+----
+true
+
+statement ok
+SET SESSION extra_http_headers = MAP {'X-Local': 'local'}
+
+query I
+SELECT current_setting('extra_http_headers') = MAP {'X-Local': 'local'}
+----
+true
+
+query I other
+SELECT current_setting('extra_http_headers') = MAP {'X-Global': 'global'}
+----
+true
+
+statement ok
+RESET SESSION extra_http_headers
+
+query I
+SELECT current_setting('extra_http_headers') = MAP {'X-Global': 'global'}
+----
+true
+
+statement error
+SET extra_http_headers = NULL
+----
+NULL is not a valid option for extra_http_headers
+
+statement error
+SET SESSION extra_http_headers = MAP {'X-Invalid': NULL}
+----
+extra_http_headers value for "X-Invalid" must not be NULL
+
+statement error
+SET extra_http_headers = MAP {NULL: 'value'}
+----
+Map keys can not be NULL
+
+statement error
+SET extra_http_headers = 'not a map'
+----
+can't be cast to the destination type MAP
+
+query I
+SELECT current_setting('extra_http_headers') = MAP {'X-Global': 'global'}
+----
+true
+
+statement ok
+RESET extra_http_headers
+
+query I other
+SELECT current_setting('extra_http_headers') = MAP {}::MAP(VARCHAR, VARCHAR)
+----
+true
+
+query I
+SELECT count(*) FROM duckdb_extensions() WHERE extension_name = 'httpfs' AND loaded
+----
+0

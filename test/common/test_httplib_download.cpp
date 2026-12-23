@@ -222,6 +222,70 @@ TEST_CASE("Built-in HTTP client downloads responses", "[httplib]") {
 	}
 }
 
+TEST_CASE("Built-in HTTP GET captures configured headers without overriding explicit headers", "[httplib]") {
+	DBConfig config;
+	config.options.load_extensions = false;
+	DuckDB db(nullptr, &config);
+	bool linked = false;
+	for (auto &entry : db.instance->config.linked_extensions) {
+		linked = linked || entry.name == "httplib";
+	}
+	if (!linked) {
+		return;
+	}
+	auto &http_util = HTTPUtil::Get(*db.instance);
+	REQUIRE(http_util.GetName() == "Built-In");
+	Connection connection(db);
+	REQUIRE_NO_FAIL(connection.Query("LOAD core_functions"));
+	REQUIRE_NO_FAIL(connection.Query("SET autoload_known_extensions = false; SET http_retries = 0; "
+	                                 "SET extra_http_headers = MAP {'X-Configured': 'configured', "
+	                                 "'X-Precedence': 'setting'}"));
+
+	duckdb_httplib::Server server;
+	server.Get("/", [](const duckdb_httplib::Request &request, duckdb_httplib::Response &response) {
+		response.set_content(request.get_header_value("X-Configured") + "|" + request.get_header_value("X-Precedence") +
+		                         "|" + to_string(request.get_header_value_count("X-Configured")) + "|" +
+		                         to_string(request.get_header_value_count("X-Precedence")),
+		                     "text/plain");
+	});
+	auto port = server.bind_to_any_port("127.0.0.1");
+	REQUIRE(port > 0);
+	std::thread listener([&]() { server.listen_after_bind(); });
+	duckdb_httplib::detail::scope_exit cleanup([&]() {
+		server.stop();
+		listener.join();
+	});
+	server.wait_until_ready();
+
+	const auto url = StringUtil::Format("http://127.0.0.1:%d/", port);
+	auto params = http_util.InitializeParameters(*connection.context, url);
+	HTTPHeaders headers;
+	headers.InsertIfAbsent("x-precedence", "explicit");
+	GetRequestInfo request(url, headers, *params);
+	auto client = http_util.InitializeClient(*params, request.proto_host_port);
+	REQUIRE(client);
+	auto response = http_util.Request(request, client);
+	REQUIRE(response->Success());
+	CHECK(response->body == "configured|explicit|1|1");
+	CHECK(request.headers.GetHeaderValue("X-Configured") == "configured");
+	CHECK(request.headers.GetHeaderValue("X-Precedence") == "explicit");
+	CHECK(request.headers.GetHeaderValues("X-Precedence").size() == 1);
+
+	// Existing requests retain their headers, new requests use the reset settings.
+	REQUIRE_NO_FAIL(connection.Query("RESET extra_http_headers"));
+	auto reset_params = http_util.InitializeParameters(*connection.context, url);
+	REQUIRE(reset_params->extra_headers.empty());
+	auto reused = http_util.Request(request, client);
+	REQUIRE(reused->Success());
+	CHECK(reused->body == "configured|explicit|1|1");
+	GetRequestInfo reset_request(url, headers, *reset_params);
+	auto reset_response = http_util.Request(reset_request, client);
+	REQUIRE(reset_response->Success());
+	CHECK(reset_response->body == "|explicit|0|1");
+	CHECK_FALSE(reset_request.headers.HasHeader("X-Configured"));
+	CHECK(reset_request.headers.GetHeaderValue("X-Precedence") == "explicit");
+}
+
 TEST_CASE("HTTP exceptions retain native httplib response metadata", "[httplib]") {
 	duckdb_httplib::Response response;
 	response.status = 404;

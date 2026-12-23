@@ -1332,6 +1332,19 @@
         "index": 107
     },
     {
+        "name": "extra_http_headers",
+        "section": "http",
+        "description": "Extra HTTP headers added to every request",
+        "type": "MAP(VARCHAR, VARCHAR)",
+        "default_scope": "global",
+        "default_value": "{}",
+        "struct": "ExtraHTTPHeadersSetting",
+        "on_callbacks": [
+            "set"
+        ],
+        "index": 182
+    },
+    {
         "name": "file_search_path",
         "section": "file_system",
         "description": "A comma separated list of directories to search for input files.",
@@ -1403,6 +1416,16 @@
         "struct": "HTTPClientPoolCapacitySetting"
     },
     {
+        "name": "http_keep_alive",
+        "section": "http",
+        "description": "Keep alive connections. Setting this to false can help when running into connection failures",
+        "type": "BOOLEAN",
+        "default_scope": "local",
+        "default_value": "true",
+        "struct": "HTTPKeepAliveSetting",
+        "index": 183
+    },
+    {
         "name": "http_proxy",
         "section": "http",
         "description": "The HTTP proxy host. Defaults to the HTTP_PROXY environment variable.",
@@ -1439,6 +1462,26 @@
         "index": 116
     },
     {
+        "name": "http_retries",
+        "section": "http",
+        "description": "HTTP retries on I/O error",
+        "type": "UBIGINT",
+        "default_scope": "local",
+        "default_value": "3",
+        "struct": "HTTPRetriesSetting",
+        "index": 184
+    },
+    {
+        "name": "http_retry_backoff",
+        "section": "http",
+        "description": "Backoff factor for exponentially increasing retry wait time",
+        "type": "FLOAT",
+        "default_scope": "local",
+        "default_value": "4",
+        "struct": "HTTPRetryBackoffSetting",
+        "index": 185
+    },
+    {
         "name": "http_retry_quota_throttled",
         "section": "http",
         "description": "Whether the per-host retry quota can refuse the retry of a throttled request (HTTP 429 or 503). When false, a throttled retry is still charged to the quota but is not refused when the quota is empty.",
@@ -1457,6 +1500,26 @@
         "default_value": "0",
         "struct": "HTTPRetryThrottledWaitMsSetting",
         "index": 118
+    },
+    {
+        "name": "http_retry_wait_ms",
+        "section": "http",
+        "description": "Time between retries",
+        "type": "UBIGINT",
+        "default_scope": "local",
+        "default_value": "100",
+        "struct": "HTTPRetryWaitMsSetting",
+        "index": 186
+    },
+    {
+        "name": "http_timeout",
+        "section": "http",
+        "description": "HTTP timeout read/write/connection/retry (in seconds)",
+        "type": "UBIGINT",
+        "default_scope": "local",
+        "default_value": "30",
+        "struct": "HTTPTimeoutSetting",
+        "index": 187
     },
     {
         "name": "ieee_floating_point_ops",

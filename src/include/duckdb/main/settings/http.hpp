@@ -32,6 +32,19 @@ struct EnableHTTPMetadataCacheSetting {
 	static constexpr idx_t SettingIndex = 87;
 };
 
+struct ExtraHTTPHeadersSetting {
+	using RETURN_TYPE = unordered_map<string, string>;
+	static constexpr const char *Name = "extra_http_headers";
+	static constexpr const char *Description = "Extra HTTP headers added to every request";
+	static constexpr const char *InputType = "MAP(VARCHAR, VARCHAR)";
+	static constexpr bool IsDebug = false;
+	static constexpr bool IsDeprecated = false;
+	static constexpr const char *DefaultValue = "{}";
+	static constexpr SettingScopeTarget Scope = SettingScopeTarget::GLOBAL_DEFAULT;
+	static constexpr idx_t SettingIndex = 182;
+	static void OnSet(SettingCallbackInfo &info, Value &input);
+};
+
 struct HTTPClientPoolCapacitySetting {
 	using RETURN_TYPE = int64_t;
 	static constexpr const char *Name = "http_client_pool_capacity";
@@ -43,6 +56,19 @@ struct HTTPClientPoolCapacitySetting {
 	static void SetGlobal(DatabaseInstance *db, DBConfig &config, const Value &parameter);
 	static void ResetGlobal(DatabaseInstance *db, DBConfig &config);
 	static Value GetSetting(const ClientContext &context);
+};
+
+struct HTTPKeepAliveSetting {
+	using RETURN_TYPE = bool;
+	static constexpr const char *Name = "http_keep_alive";
+	static constexpr const char *Description =
+	    "Keep alive connections. Setting this to false can help when running into connection failures";
+	static constexpr const char *InputType = "BOOLEAN";
+	static constexpr bool IsDebug = false;
+	static constexpr bool IsDeprecated = false;
+	static constexpr const char *DefaultValue = "true";
+	static constexpr SettingScopeTarget Scope = SettingScopeTarget::LOCAL_DEFAULT;
+	static constexpr idx_t SettingIndex = 183;
 };
 
 struct HTTPProxySetting {
@@ -82,6 +108,30 @@ struct HTTPProxyUsernameSetting {
 	static constexpr idx_t SettingIndex = 116;
 };
 
+struct HTTPRetriesSetting {
+	using RETURN_TYPE = idx_t;
+	static constexpr const char *Name = "http_retries";
+	static constexpr const char *Description = "HTTP retries on I/O error";
+	static constexpr const char *InputType = "UBIGINT";
+	static constexpr bool IsDebug = false;
+	static constexpr bool IsDeprecated = false;
+	static constexpr const char *DefaultValue = "3";
+	static constexpr SettingScopeTarget Scope = SettingScopeTarget::LOCAL_DEFAULT;
+	static constexpr idx_t SettingIndex = 184;
+};
+
+struct HTTPRetryBackoffSetting {
+	using RETURN_TYPE = float;
+	static constexpr const char *Name = "http_retry_backoff";
+	static constexpr const char *Description = "Backoff factor for exponentially increasing retry wait time";
+	static constexpr const char *InputType = "FLOAT";
+	static constexpr bool IsDebug = false;
+	static constexpr bool IsDeprecated = false;
+	static constexpr const char *DefaultValue = "4";
+	static constexpr SettingScopeTarget Scope = SettingScopeTarget::LOCAL_DEFAULT;
+	static constexpr idx_t SettingIndex = 185;
+};
+
 struct HTTPRetryQuotaThrottledSetting {
 	using RETURN_TYPE = bool;
 	static constexpr const char *Name = "http_retry_quota_throttled";
@@ -108,6 +158,30 @@ struct HTTPRetryThrottledWaitMsSetting {
 	static constexpr const char *DefaultValue = "0";
 	static constexpr SettingScopeTarget Scope = SettingScopeTarget::LOCAL_DEFAULT;
 	static constexpr idx_t SettingIndex = 118;
+};
+
+struct HTTPRetryWaitMsSetting {
+	using RETURN_TYPE = idx_t;
+	static constexpr const char *Name = "http_retry_wait_ms";
+	static constexpr const char *Description = "Time between retries";
+	static constexpr const char *InputType = "UBIGINT";
+	static constexpr bool IsDebug = false;
+	static constexpr bool IsDeprecated = false;
+	static constexpr const char *DefaultValue = "100";
+	static constexpr SettingScopeTarget Scope = SettingScopeTarget::LOCAL_DEFAULT;
+	static constexpr idx_t SettingIndex = 186;
+};
+
+struct HTTPTimeoutSetting {
+	using RETURN_TYPE = idx_t;
+	static constexpr const char *Name = "http_timeout";
+	static constexpr const char *Description = "HTTP timeout read/write/connection/retry (in seconds)";
+	static constexpr const char *InputType = "UBIGINT";
+	static constexpr bool IsDebug = false;
+	static constexpr bool IsDeprecated = false;
+	static constexpr const char *DefaultValue = "30";
+	static constexpr SettingScopeTarget Scope = SettingScopeTarget::LOCAL_DEFAULT;
+	static constexpr idx_t SettingIndex = 187;
 };
 
 struct RedactHttpLogsSetting {

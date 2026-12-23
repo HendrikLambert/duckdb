@@ -1193,6 +1193,22 @@ void ForceMbedtlsUnsafeSetting::OnSet(SettingCallbackInfo &info, Value &input) {
 }
 
 //===----------------------------------------------------------------------===//
+// Extra HTTP Headers
+//===----------------------------------------------------------------------===//
+void ExtraHTTPHeadersSetting::OnSet(SettingCallbackInfo &, Value &input) {
+	if (input.IsNull()) {
+		throw InvalidInputException("NULL is not a valid option for extra_http_headers");
+	}
+	for (const auto &entry : MapValue::GetChildren(input)) {
+		auto &key_value = StructValue::GetChildren(entry);
+		if (key_value[1].IsNull()) {
+			throw InvalidInputException("extra_http_headers value for \"%s\" must not be NULL",
+			                            key_value[0].GetValue<string>());
+		}
+	}
+}
+
+//===----------------------------------------------------------------------===//
 // HTTP Proxy
 //===----------------------------------------------------------------------===//
 Value HTTPProxySetting::GetDefaultValue(const DBConfig &) {

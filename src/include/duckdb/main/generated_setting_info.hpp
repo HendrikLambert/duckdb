@@ -6,7 +6,7 @@
 namespace duckdb {
 
 struct GeneratedSettingInfo {
-	static constexpr idx_t MaxSettingIndex = 182;
+	static constexpr idx_t MaxSettingIndex = 188;
 };
 
 } // namespace duckdb

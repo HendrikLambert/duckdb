@@ -74,6 +74,7 @@ SQL_TYPE_MAP = {
     "BIGINT": "int64_t",
     "BOOLEAN": "bool",
     "DOUBLE": "double",
+    "FLOAT": "float",
     "VARCHAR": "string",
 }
 

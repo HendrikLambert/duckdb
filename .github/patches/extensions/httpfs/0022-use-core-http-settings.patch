@@ -1,0 +1,79 @@
+diff --git a/src/http/http_settings.cpp b/src/http/http_settings.cpp
+index 9c08962..f921a27 100644
+--- a/src/http/http_settings.cpp
++++ b/src/http/http_settings.cpp
+@@ -77,19 +77,6 @@ static void SetCACertFile(ClientContext &context, SetScope, Value &parameter) {
+ 	parameter = Value(FileSystem::GetFileSystem(context).CanonicalizePath(value));
+ }
+ 
+-static void SetExtraHTTPHeaders(ClientContext &, SetScope, Value &parameter) {
+-	if (parameter.IsNull()) {
+-		throw InvalidInputException("NULL is not a valid option for extra_http_headers");
+-	}
+-	for (const auto &entry : MapValue::GetChildren(parameter)) {
+-		auto key_value = StructValue::GetChildren(entry);
+-		if (key_value[1].IsNull()) {
+-			throw InvalidInputException("extra_http_headers value for \"%s\" must not be NULL",
+-			                            key_value[0].GetValue<string>());
+-		}
+-	}
+-}
+-
+ static void SetHTTPClientImplementation(ClientContext &context, SetScope scope, Value &parameter) {
+ 	RequireGlobalScope(scope, "httpfs_client_implementation");
+ 	auto &config = DBConfig::GetConfig(context);
+@@ -130,22 +117,6 @@ static void SetHTTPConnectionCaching(ClientContext &context, SetScope scope, Val
+ }
+ 
+ void HTTPSettings::Register(DBConfig &config) {
+-	config.AddExtensionOption("http_timeout", "HTTP timeout read/write/connection/retry (in seconds)",
+-	                          LogicalType::UBIGINT, Value::UBIGINT(HTTPParams::DEFAULT_TIMEOUT_SECONDS));
+-	config.AddExtensionOption("http_retries", "HTTP retries on I/O error", LogicalType::UBIGINT,
+-	                          Value::UBIGINT(HTTPParams::DEFAULT_RETRIES));
+-	config.AddExtensionOption("http_retry_wait_ms", "Time between retries", LogicalType::UBIGINT,
+-	                          Value::UBIGINT(HTTPParams::DEFAULT_RETRY_WAIT_MS));
+-	config.AddExtensionOption("http_retry_backoff", "Backoff factor for exponentially increasing retry wait time",
+-	                          LogicalType::FLOAT, Value(HTTPParams::DEFAULT_RETRY_BACKOFF));
+-	config.AddExtensionOption(
+-	    "http_keep_alive",
+-	    "Keep alive connections. Setting this to false can help when running into connection failures",
+-	    LogicalType::BOOLEAN, Value(HTTPParams::DEFAULT_KEEP_ALIVE));
+-	config.AddExtensionOption("extra_http_headers", "Extra HTTP headers added to every request",
+-	                          LogicalType::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR),
+-	                          Value::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR, {}, {}), SetExtraHTTPHeaders,
+-	                          SetScope::GLOBAL);
+ 	config.AddExtensionOption("force_download", "Forces upfront download of file", LogicalType::BOOLEAN, Value(false));
+ 	config.AddExtensionOption("force_download_threshold",
+ 	                          "Forces upfront download of files smaller than the given size in bytes",
+diff --git a/src/http/httpfs.cpp b/src/http/httpfs.cpp
+index 38b8843..c81b9f0 100644
+--- a/src/http/httpfs.cpp
++++ b/src/http/httpfs.cpp
+@@ -75,27 +75,10 @@ private:
+ 	}
+ 
+ 	void ReadSettings() {
+-		context.TryGetCurrentSetting("http_timeout", result->timeout);
+-		context.TryGetCurrentSetting("http_retries", result->retries);
+-		context.TryGetCurrentSetting("http_retry_wait_ms", result->retry_wait_ms);
+-		context.TryGetCurrentSetting("http_retry_backoff", result->retry_backoff);
+-		context.TryGetCurrentSetting("http_keep_alive", result->keep_alive);
+ 		context.TryGetCurrentSetting("enable_curl_server_cert_verification",
+ 		                             result->enable_curl_server_cert_verification);
+ 		context.TryGetCurrentSetting("enable_server_cert_verification", result->enable_server_cert_verification);
+ 		context.TryGetCurrentSetting("ca_cert_file", result->ca_cert_file);
+-		// The base set of headers for every request - a matching secret merges over these per key
+-		Value extra_http_headers;
+-		if (TryGetSetting("extra_http_headers", extra_http_headers)) {
+-			MergeExtraHeaders(extra_http_headers);
+-		}
+-	}
+-
+-	SettingLookupResult TryGetSetting(const Identifier &key, Value &value) {
+-		if (info) {
+-			return context.TryGetCurrentSetting(key, value);
+-		}
+-		return context.TryGetCurrentSetting(key, value);
+ 	}
+ 
+ 	void MergeExtraHeaders(const Value &headers) {
