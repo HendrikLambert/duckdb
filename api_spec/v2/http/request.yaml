@@ -314,8 +314,9 @@ functions:
       `ERROR_INPUT_INVALID` without making an attempt.
 
       Before a caller-driven resend with an attached budget, use `[[http_budget_prepare_retry]]` or
-      `[[http_budget_prepare_correction]]` and send only if allowed. Preparation already accounts for the first attempt
-      of that resend. Further retries within the send consume the remaining shared budget.
+      `[[http_budget_prepare_correction]]` and send only if the call returns `ERROR_NONE` with stop reason
+      `HTTP_RETRY_STOP_REASON_NONE`. Preparation already accounts for the first attempt of that resend. Further retries
+      within the send consume the remaining shared budget.
 
       DuckDB applies its default retry policy, which never retries a `POST` or `PATCH`. DuckDB owns admission and
       backoff regardless of which HTTP provider sends each attempt.

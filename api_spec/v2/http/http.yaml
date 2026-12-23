@@ -54,8 +54,9 @@ enums:
       - ["unstable", "v2.1.0", "2026-12-14"]
     description: |
       Why a requested retry or correction was refused. `[[http_response_get_retry_stop_reason]]` reports refusals within
-      one send. `[[http_budget_get_prepare_stop_reason]]` reports the last explicit preparation. These are independent
-      of each other and of the HTTP status, request error and response completeness.
+      one send. `[[http_budget_prepare_retry]]` and `[[http_budget_prepare_correction]]` report their admission result
+      directly. Preparation results are independent of a send's stop reason and of the HTTP status, request error and
+      response completeness.
     values:
       HTTP_RETRY_STOP_REASON_NONE:
         value: 0
@@ -108,9 +109,10 @@ handles:
       started from callbacks. Independent operations use separate budgets and still share DuckDB's per-host retry quota.
 
       The first send needs no preparation. Before each caller-driven resend, call `[[http_budget_prepare_retry]]` or
-      `[[http_budget_prepare_correction]]` after the previous send returns. If allowed, send the original or replacement
-      request with the same budget, without preparing again. The caller must ensure the resend is safe. Internal HTTP
-      retries use this budget automatically.
+      `[[http_budget_prepare_correction]]` after the previous send returns. Proceed only if the call returns
+      `ERROR_NONE` with stop reason `HTTP_RETRY_STOP_REASON_NONE`, then send the original or replacement request with
+      the same budget, without preparing again. The caller must ensure the resend is safe. Internal HTTP retries use
+      this budget automatically.
 
       An allowed preparation counts as a retry or correction even if the next send never happens. A refused preparation
       can also prevent earlier retry quota charges from being refunded.
@@ -309,9 +311,10 @@ functions:
       `Retry-After` header according to the backoff policy. Admission uses the configured retry limits and the quota
       associated with the previous send's host, even if the replacement request will use another host.
 
-      On admission, consumes retry budget and quota, waits for backoff and returns `ERROR_NONE` with `*allowed` set to
-      true. On refusal, returns `ERROR_NONE` with `*allowed` set to false. Read the reason through
-      `[[http_budget_get_prepare_stop_reason]]`. Neither outcome sends a request or changes the supplied response.
+      On admission, consumes retry budget and quota, waits for backoff and returns `ERROR_NONE` with `*stop_reason` set
+      to `HTTP_RETRY_STOP_REASON_NONE`. On refusal, returns `ERROR_NONE` with `*stop_reason` set to
+      `HTTP_RETRY_STOP_REASON_RETRY_LIMIT` or `HTTP_RETRY_STOP_REASON_HOST_QUOTA`. Refusal is not a C API error. Neither
+      outcome sends a request or changes the supplied response.
 
       The response is borrowed only for this call. An invalid hint or a finished budget returns `ERROR_INPUT_INVALID`.
     role: method
@@ -326,11 +329,11 @@ functions:
       hint:
         type: HTTP_RETRY_HINT
         description: Use HTTP_RETRY_HINT_DEFAULT unless the caller identified service-specific throttling.
-      allowed:
-        type: bool
+      stop_reason:
+        type: HTTP_RETRY_STOP_REASON
         indirection: 1
         kind: OUT
-        description: On ERROR_NONE, receives true if another send is allowed, or false if admission was refused.
+        description: On ERROR_NONE, receives HTTP_RETRY_STOP_REASON_NONE if admitted, or the refusal reason otherwise.
       err:
         type: error_info
         indirection: 1
@@ -348,47 +351,21 @@ functions:
       Uses the separate correction allowance without consuming retry quota or waiting for backoff. Corrections remain
       available when ordinary retries are disabled, subject to the correction limit.
 
-      On admission, consumes one correction and returns `ERROR_NONE` with `*allowed` set to true. On refusal, returns
-      `ERROR_NONE` with `*allowed` set to false. Read the reason through `[[http_budget_get_prepare_stop_reason]]`.
-      Neither outcome sends a request. A finished budget returns `ERROR_INPUT_INVALID`.
+      On admission, consumes one correction and returns `ERROR_NONE` with `*stop_reason` set to
+      `HTTP_RETRY_STOP_REASON_NONE`. On refusal, returns `ERROR_NONE` with `*stop_reason` set to
+      `HTTP_RETRY_STOP_REASON_CORRECTION_LIMIT`. Refusal is not a C API error. Neither outcome sends a request. A
+      finished budget returns `ERROR_INPUT_INVALID`.
     role: method
     belongs_to: http_budget
     parameters:
       budget:
         type: http_budget
         description: The budget used by the previous send.
-      allowed:
-        type: bool
-        indirection: 1
-        kind: OUT
-        description: On ERROR_NONE, receives true if another send is allowed, or false if admission was refused.
-      err:
-        type: error_info
-        indirection: 1
-        description: Optional. On failure, receives an opaque info handle the caller must destroy via
-          `[[error_info_destroy]]`.
-    return_type: ERROR
-
-  http_budget_get_prepare_stop_reason:
-    lifecycle:
-      - ["unstable", "v2.1.0", "2026-12-14"]
-    description: |
-      Reads the reason the last explicit preparation refused another send. Returns `HTTP_RETRY_STOP_REASON_NONE` before
-      any preparation and after an allowed preparation.
-
-      Only preparation calls that return `ERROR_NONE` update this value. Sends and their internal HTTP retries do not
-      change it. This is separate from `[[http_response_get_retry_stop_reason]]`, which describes one send's retry loop.
-    role: getter
-    belongs_to: http_budget
-    parameters:
-      budget:
-        type: http_budget
-        description: The budget.
-      reason:
+      stop_reason:
         type: HTTP_RETRY_STOP_REASON
         indirection: 1
         kind: OUT
-        description: Receives the last preparation's stop reason, or HTTP_RETRY_STOP_REASON_NONE when none was refused.
+        description: On ERROR_NONE, receives HTTP_RETRY_STOP_REASON_NONE if admitted, or the refusal reason otherwise.
       err:
         type: error_info
         indirection: 1
