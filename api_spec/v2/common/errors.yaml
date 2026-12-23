@@ -29,14 +29,17 @@ enums:
       ERROR_IO_HTTP:
         value: 1006
         description: "An HTTP request issued by the database failed."
-      ERROR_IO_NETWORK_TIMEOUT:
+      ERROR_IO_FILE_EXISTS:
         value: 1007
+        description: "The file already exists, where it was to be created exclusively."
+      ERROR_IO_NETWORK_TIMEOUT:
+        value: 1008
         description: "A network operation took too long."
       ERROR_IO_NETWORK_CONNECT:
-        value: 1008
+        value: 1009
         description: "The host could not be resolved or connected to."
       ERROR_IO_NETWORK_TLS:
-        value: 1009
+        value: 1010
         description: "The TLS handshake or the certificate verification failed."
       # Invalid Input: errors related to user-provided data or parameters
       ERROR_INPUT_INVALID:
