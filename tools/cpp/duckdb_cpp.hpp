@@ -121,10 +121,6 @@ class TableDescription;
 class ColumnDescription;
 class QueryMetrics;
 class QueryMetricsNode;
-class HTTPSession;
-class HTTPRequest;
-class HTTPResponse;
-class HTTPHeaders;
 class FileSystem;
 class FileHandle;
 class FileMetadataView;
@@ -737,10 +733,6 @@ public:
 	/// The file system this context reads and writes through. Borrowed, and valid only while the context is.
 	auto GetFileSystem() const -> FileSystem;
 
-	/// Snapshots HTTP settings and provider-resolved secrets for a scope path, not a destination URL. Unstable API.
-	/// The path is copied. The session can outlive this callback, but must be destroyed before its Instance.
-	auto CreateHTTPSession(std::string_view scope_path) const -> HTTPSession;
-
 	/// The factory values, types and data chunks are created through in this context.
 	auto GetFactory() -> Factory & {
 		return factory;
@@ -1289,11 +1281,6 @@ public:
 	/// The file system this connection reads and writes through, with its settings and secrets. Borrowed, and valid
 	/// only while the connection is.
 	auto GetFileSystem() const -> FileSystem;
-
-	/// Snapshots HTTP settings and provider-resolved secrets for a scope path, not a destination URL. Unstable API.
-	/// The path is copied. The session can outlive this connection, but must be destroyed before its Instance.
-	/// Uses this connection's transaction or a temporary one. From a callback, use Context::CreateHTTPSession instead.
-	auto CreateHTTPSession(std::string_view scope_path) const -> HTTPSession;
 
 	/// Writes a message to DuckDB's log, readable through `SELECT * FROM duckdb_logs`.
 	/// Whether the entry is recorded is up to the database's log configuration; a message it filters out is dropped
@@ -7484,127 +7471,6 @@ public:
 
 		void *GetUserDataInternal() const;
 	};
-};
-
-//----------------------------------------------------------------------------------------------------------------------
-// HTTP
-//----------------------------------------------------------------------------------------------------------------------
-
-/// The method chosen when creating an HTTP request. Unstable API.
-enum class HTTPMethod : uint8_t {
-	INVALID = 0,
-	GET_REQUEST = 1,
-	PUT_REQUEST = 2,
-	HEAD_REQUEST = 3,
-	DELETE_REQUEST = 4,
-	POST_REQUEST = 5,
-	OPTIONS_REQUEST = 6,
-	PATCH_REQUEST = 7,
-};
-
-/// Owned HTTP configuration, created through `Context::CreateHTTPSession` or `Connection::CreateHTTPSession`.
-/// Not a connection. Unstable API.
-/// May outlive its creating callback or connection and be used from other threads, but must not outlive its Instance.
-class HTTPSession final : public detail::Handle<HTTPSession> {
-	friend detail::HandleFactory;
-
-public:
-	~HTTPSession() override;
-	HTTPSession(HTTPSession &&) noexcept = default;
-	HTTPSession &operator=(HTTPSession &&) noexcept = default;
-
-	/// Creates a request with a copied URL. Destroy the request before this session.
-	auto CreateRequest(HTTPMethod method, std::string_view url) const -> HTTPRequest;
-
-private:
-	explicit HTTPSession(void *impl);
-};
-
-/// Owned HTTP request. Must be destroyed before the session it borrows. Unstable API.
-class HTTPRequest final : public detail::Handle<HTTPRequest> {
-	friend detail::HandleFactory;
-
-public:
-	~HTTPRequest() override;
-	HTTPRequest(HTTPRequest &&) noexcept = default;
-	HTTPRequest &operator=(HTTPRequest &&) noexcept = default;
-
-	/// Explicit request headers, initially empty. The mutable view borrows from this request.
-	auto GetHeaders() & -> HTTPHeaders;
-
-	/// Borrows a PUT, POST or PATCH body. Keep bytes valid and unchanged until replacement or request destruction.
-	/// Null data requires size zero.
-	auto SetBody(const void *data, idx_t size) & -> HTTPRequest &;
-
-private:
-	explicit HTTPRequest(void *impl);
-};
-
-/// The request failure category, separate from HTTP status and C API errors. Unstable API.
-enum class HTTPRequestErrorType : uint8_t {
-	NONE = 0,
-	UNKNOWN = 1,
-	TIMEOUT = 2,
-	CONNECT = 3,
-	TLS = 4,
-	TRANSPORT = 5,
-};
-
-/// A copied diagnostic value, independent of the response. The type is authoritative even with an empty message.
-struct HTTPRequestError {
-	HTTPRequestErrorType type;
-	std::string message;
-};
-
-/// Owned result of one send. May outlive its request and session. Unstable API.
-class HTTPResponse final : public detail::Handle<HTTPResponse> {
-	friend detail::HandleFactory;
-
-public:
-	~HTTPResponse() override;
-	HTTPResponse(HTTPResponse &&) noexcept = default;
-	HTTPResponse &operator=(HTTPResponse &&) noexcept = default;
-
-	/// Available HTTP status, or zero if absent. Diagnostic only when GetRequestError() is engaged.
-	auto GetStatus() const -> uint32_t;
-	/// Borrows const headers from this response. Attempts to modify them throw.
-	auto GetHeaders() const & -> HTTPHeaders;
-	/// Borrows binary body bytes until this response is destroyed. Throws if no buffered body is available.
-	/// A retained partial body is diagnostic only when GetRequestError() is engaged.
-	auto GetBody() const -> std::string_view;
-	/// Copies the request error and its message, or nullopt when there is no request failure.
-	auto GetRequestError() const -> std::optional<HTTPRequestError>;
-
-private:
-	explicit HTTPResponse(void *impl);
-};
-
-/// Borrowed headers, valid for as long as the request or response. Field names are case-insensitive. Unstable API.
-/// Returned strings are owned copies.
-class HTTPHeaders final : public detail::Handle<HTTPHeaders> {
-	friend detail::HandleFactory;
-
-public:
-	HTTPHeaders(HTTPHeaders &&) noexcept = default;
-	HTTPHeaders &operator=(HTTPHeaders &&) noexcept = default;
-	~HTTPHeaders() override = default;
-
-	/// Copies a field line, replacing all previous values for this name.
-	auto Set(std::string_view name, std::string_view value) & -> HTTPHeaders &;
-	/// Copies another field line after this name's existing values.
-	auto Append(std::string_view name, std::string_view value) & -> HTTPHeaders &;
-	/// Removes every field line for this name. An absent name is a no-op.
-	auto RemoveAll(std::string_view name) & -> HTTPHeaders &;
-	/// Counts field lines, including repeated names.
-	auto GetCount() const -> idx_t;
-	/// Copies the first value, or nullopt if absent. A present empty value is an engaged optional.
-	auto Get(std::string_view name) const -> std::optional<std::string>;
-	/// Copies a name and value. Values for one name retain insertion order, other ordering is unspecified.
-	/// @throws OutOfRangeException When the index is out of range.
-	auto GetAt(idx_t index) const -> std::pair<std::string, std::string>;
-
-private:
-	explicit HTTPHeaders(void *impl);
 };
 
 //----------------------------------------------------------------------------------------------------------------------
