@@ -147,6 +147,9 @@ functions:
       and settles its outcome automatically. An attachment remains set across sends, and neither attaching nor sending
       resets the shared budget.
 
+      Attach the budget before the logical operation's first send. Earlier sends without it used separate budgets and
+      cannot be included retroactively.
+
       Sends with an attached budget do not settle its final outcome. The caller uses `[[http_budget_finish]]` after
       validating the logical operation. Attaching a finished budget returns `ERROR_INPUT_INVALID`.
 

@@ -277,11 +277,11 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-03"]
     description: |
-      Creates a budget for one logical HTTP operation using the configured retry limits. The caller owns its final
+      Creates a budget for one logical HTTP operation using the session's retry settings. The caller owns its final
       outcome and reports it through `[[http_budget_finish]]`.
 
-      The limits are copied once and do not change when the budget is used with another session. The session is only
-      used during creation, so the budget can outlive it.
+      The retry limits, backoff settings and quota-policy settings are copied once and do not change when the budget is
+      used with another session. The session is only used during creation, so the budget can outlive it.
 
       The caller owns the returned handle and must destroy it with `[[http_budget_destroy]]`.
     parameters:
@@ -380,7 +380,11 @@ functions:
       Reads the number of throttled retries admitted for this operation, including explicit preparation and internal
       HTTP retries. An admitted retry counts even if the next attempt is never made.
 
-      The count starts at zero and is not reset by another send or by finishing the budget. Corrections are not counted.
+      The count starts at zero and is not reset by another send or by finishing the budget. Refused retries and
+      corrections are not counted.
+
+      Callers can use a nonzero count to reduce concurrency after throttling, even when the operation succeeds. A zero
+      count does not rule out a throttling response for which no retry was admitted.
     role: getter
     belongs_to: http_budget
     parameters:
