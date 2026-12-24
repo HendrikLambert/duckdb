@@ -11,8 +11,9 @@ functions:
       Sets a single field line for the given name, replacing all previous values for that name. If the name is absent,
       it is added. The name and value are copied.
 
-      Returns `ERROR_INPUT_INVALID` if the headers are const. On success, pointers previously borrowed with
-      `[[http_headers_get]]` or `[[http_headers_get_at]]` are no longer valid.
+      Returns `ERROR_INPUT_INVALID` if the headers are const, including request headers during `[[http_request_send]]`.
+      On success, pointers previously borrowed with `[[http_headers_get]]` or `[[http_headers_get_at]]` are no longer
+      valid.
     parameters:
       headers:
         type: http_headers
@@ -49,8 +50,9 @@ functions:
       Adds a field line with the given name and value. If the name is already present, the new value follows its
       existing values without replacing or combining them. The name and value are copied.
 
-      Returns `ERROR_INPUT_INVALID` if the headers are const. On success, pointers previously borrowed with
-      `[[http_headers_get]]` or `[[http_headers_get_at]]` are no longer valid.
+      Returns `ERROR_INPUT_INVALID` if the headers are const, including request headers during `[[http_request_send]]`.
+      On success, pointers previously borrowed with `[[http_headers_get]]` or `[[http_headers_get_at]]` are no longer
+      valid.
     parameters:
       headers:
         type: http_headers
@@ -86,8 +88,9 @@ functions:
     description: |
       Removes all field lines with the given name. If the name is absent, this is a no-op.
 
-      Returns `ERROR_INPUT_INVALID` if the headers are const. If any field lines are removed, pointers previously
-      borrowed with `[[http_headers_get]]` or `[[http_headers_get_at]]` are no longer valid.
+      Returns `ERROR_INPUT_INVALID` if the headers are const, including request headers during `[[http_request_send]]`.
+      If any field lines are removed, pointers previously borrowed with `[[http_headers_get]]` or
+      `[[http_headers_get_at]]` are no longer valid.
     parameters:
       headers:
         type: http_headers
