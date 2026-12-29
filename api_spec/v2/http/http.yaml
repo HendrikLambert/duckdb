@@ -159,7 +159,7 @@ handles:
     description: |
       An opaque handle to one HTTP send's result, including its internal retries. The owned result describes the final
       attempt and HTTP-local retry termination, not caller-side corrections or outer-loop outcomes. It owns its headers,
-      buffered body, request error type and diagnostic message.
+      buffered body, request error type, diagnostic message and statistics.
 
       The result can contain a completed HTTP response, including error statuses, or a returned request error. Read the
       type with `[[http_response_get_request_error_type]]` and the message with
@@ -174,6 +174,22 @@ handles:
       `[[http_on_headers]]` receives a const response. This view describes the current attempt, not the final send
       result, and is valid only until the callback returns.
     cleanup_with: http_response_destroy
+
+  http_statistics:
+    description: |
+      A borrowed handle to measurements for one HTTP attempt, obtained with `[[http_response_get_statistics]]`. Valid
+      only as long as the response handle it was borrowed from. The caller does not destroy it.
+
+      Statistics are mutable if the response handle is mutable, and const otherwise. Providers can report received bytes
+      and time to first byte. Dispatch start and duration are measured by DuckDB. Setters return `ERROR_INPUT_INVALID`
+      on const statistics.
+
+      An owned response retains a fixed snapshot of the final attempt, not totals across retries or sends. Reusing or
+      destroying its request or session does not change that snapshot. Callback views expose the current attempt's
+      measurements, which may still be incomplete. Their statistics handles expire when the callback returns.
+
+      Each getter reports whether its measurement is known. Unknown is distinct from a measured zero and is not an
+      error. Available measurements do not establish success or transfer completeness.
 
 #-----------------------------------------------------------------------------------------------------------------------
 # Functions
