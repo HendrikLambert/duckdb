@@ -148,8 +148,8 @@ handles:
       and can outlive its session, but must be destroyed before the database instance.
 
       A provider receives a borrowed read-only view, valid only during its send callback. It can represent native
-      requests as well as C API requests, including GET with a body. Mutating, sending or destroying this view returns
-      `ERROR_INPUT_INVALID` without affecting the active attempt.
+      requests as well as C API requests. Mutating, sending or destroying this view returns `ERROR_INPUT_INVALID`
+      without affecting the active attempt.
 
       An owned request must be used from one thread at a time. Its callbacks are optional and remain set across sends
       until replaced or cleared. The caller owns their user data and must keep it valid while registered.

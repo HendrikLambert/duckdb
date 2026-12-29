@@ -179,6 +179,8 @@ struct HTTPRequestActivityState {
 		CHECK(duckdb_v2_http_headers_append(headers, "X-Test", 6, "bad", 3, nullptr) == DUCKDB_V2_ERROR_INPUT_INVALID);
 		CHECK(duckdb_v2_http_headers_remove_all(headers, "X-Test", 6, nullptr) == DUCKDB_V2_ERROR_INPUT_INVALID);
 		CHECK(duckdb_v2_http_request_set_body(fx.request, nullptr, 0, nullptr) == DUCKDB_V2_ERROR_INPUT_INVALID);
+		CHECK(duckdb_v2_http_request_set_automatic_retries(fx.request, !automatic_retries, nullptr) ==
+		      DUCKDB_V2_ERROR_INPUT_INVALID);
 		CHECK(duckdb_v2_http_request_set_on_headers(fx.request, nullptr, nullptr, nullptr) ==
 		      DUCKDB_V2_ERROR_INPUT_INVALID);
 		CHECK(duckdb_v2_http_request_set_on_content(fx.request, nullptr, nullptr, nullptr) ==
@@ -186,6 +188,20 @@ struct HTTPRequestActivityState {
 		const auto original = fx.request;
 		CHECK(duckdb_v2_http_request_destroy(&fx.request) == DUCKDB_V2_ERROR_INPUT_INVALID);
 		CHECK(fx.request == original);
+
+		DUCKDB_V2_HTTP_METHOD method = DUCKDB_V2_HTTP_METHOD_INVALID;
+		CHECK(duckdb_v2_http_request_get_method(fx.request, &method, nullptr) == DUCKDB_V2_ERROR_NONE);
+		CHECK(method == DUCKDB_V2_HTTP_METHOD_PUT);
+		const char *url = nullptr;
+		idx_t url_length = 0;
+		REQUIRE(duckdb_v2_http_request_get_url(fx.request, &url, &url_length, nullptr) == DUCKDB_V2_ERROR_NONE);
+		REQUIRE(url != nullptr);
+		CHECK(std::string(url, url_length) == "http://example.com/resource");
+		const void *body = nullptr;
+		idx_t body_size = 0;
+		CHECK(duckdb_v2_http_request_get_body(fx.request, &body, &body_size, nullptr) == DUCKDB_V2_ERROR_NONE);
+		CHECK(body == expected_body);
+		CHECK(body_size == expected_body_size);
 
 		duckdb_v2_http_headers_handle current = nullptr;
 		CHECK(duckdb_v2_http_request_get_headers(fx.request, &current, nullptr) == DUCKDB_V2_ERROR_NONE);
@@ -202,10 +218,14 @@ struct HTTPRequestActivityState {
 	}
 
 	static DUCKDB_V2_HTTP_RESPONSE_ACTION Headers(duckdb_v2_http_response_handle response, void *data,
-	                                              duckdb_v2_error_info_handle *) {
+	                                              duckdb_v2_error_info_handle *err) {
 		auto &self = *static_cast<HTTPRequestActivityState *>(data);
 		self.headers_calls++;
 		self.CheckActive(response);
+		if (self.fail_headers) {
+			CHECK(duckdb_v2_error_info_set_code(*err, DUCKDB_V2_ERROR_IO_EOF) == DUCKDB_V2_ERROR_NONE);
+			return DUCKDB_V2_HTTP_RESPONSE_ACTION_STOP;
+		}
 		return DUCKDB_V2_HTTP_RESPONSE_ACTION_CONTINUE;
 	}
 
@@ -224,9 +244,13 @@ struct HTTPRequestActivityState {
 	duckdb_v2_http_headers_handle headers = nullptr;
 	const char *borrowed_value = nullptr;
 	std::string expected_value = "first";
+	const void *expected_body = nullptr;
+	idx_t expected_body_size = 0;
 	idx_t headers_calls = 0;
 	idx_t content_calls = 0;
+	bool fail_headers = false;
 	bool fail_content = false;
+	bool automatic_retries = true;
 };
 
 struct HTTPDeliveryState {
@@ -398,21 +422,53 @@ TEST_CASE("V2 HTTP request: methods, body and lifetime", "[capi_v2][http_request
 		                                      &fx.error) == DUCKDB_V2_ERROR_NONE);
 	}
 	REQUIRE(request != nullptr);
+	DUCKDB_V2_HTTP_METHOD actual_method = DUCKDB_V2_HTTP_METHOD_INVALID;
+	REQUIRE(duckdb_v2_http_request_get_method(request, &actual_method, &fx.error) == DUCKDB_V2_ERROR_NONE);
+	REQUIRE(actual_method == method);
+	const char *url = nullptr;
+	idx_t url_length = 0;
+	REQUIRE(duckdb_v2_http_request_get_url(request, &url, &url_length, &fx.error) == DUCKDB_V2_ERROR_NONE);
+	REQUIRE(url != nullptr);
+	REQUIRE(std::string(url, url_length) == "https://example.com/path");
+	const bool has_body = method == DUCKDB_V2_HTTP_METHOD_PUT || method == DUCKDB_V2_HTTP_METHOD_POST ||
+	                      method == DUCKDB_V2_HTTP_METHOD_PATCH;
+	const void *data = nullptr;
+	idx_t size = 1;
+	auto check_empty_body = [&]() {
+		REQUIRE(duckdb_v2_http_request_get_body(request, &data, &size, &fx.error) == DUCKDB_V2_ERROR_NONE);
+		REQUIRE(data == nullptr);
+		REQUIRE(size == 0);
+	};
+	auto check_body = [&](const void *expected, idx_t expected_size) {
+		REQUIRE(duckdb_v2_http_request_get_body(request, &data, &size, &fx.error) == DUCKDB_V2_ERROR_NONE);
+		REQUIRE(data == expected);
+		REQUIRE(size == expected_size);
+		REQUIRE(std::string(static_cast<const char *>(data), size) ==
+		        std::string(static_cast<const char *>(expected), expected_size));
+	};
+	check_empty_body();
 	const uint8_t body[] = {'a', 0, 0xff};
 	const uint8_t replacement[] = {0, 'b'};
-	if (method == DUCKDB_V2_HTTP_METHOD_PUT || method == DUCKDB_V2_HTTP_METHOD_POST ||
-	    method == DUCKDB_V2_HTTP_METHOD_PATCH) {
+	if (has_body) {
 		REQUIRE(duckdb_v2_http_request_set_body(request, body, sizeof(body), &fx.error) == DUCKDB_V2_ERROR_NONE);
+		check_body(body, sizeof(body));
 		REQUIRE(duckdb_v2_http_request_set_body(request, nullptr, 1, &fx.error) == DUCKDB_V2_ERROR_INPUT_INVALID);
+		check_body(body, sizeof(body));
 		REQUIRE(duckdb_v2_http_request_set_body(request, replacement, sizeof(replacement), &fx.error) ==
 		        DUCKDB_V2_ERROR_NONE);
+		check_body(replacement, sizeof(replacement));
 		REQUIRE(duckdb_v2_http_request_set_body(request, body, 0, &fx.error) == DUCKDB_V2_ERROR_NONE);
+		check_body(body, 0);
 		REQUIRE(duckdb_v2_http_request_set_body(request, nullptr, 0, &fx.error) == DUCKDB_V2_ERROR_NONE);
+		check_empty_body();
 		REQUIRE(duckdb_v2_http_request_set_body(request, body, sizeof(body), &fx.error) == DUCKDB_V2_ERROR_NONE);
+		check_body(body, sizeof(body));
 	} else {
 		REQUIRE(duckdb_v2_http_request_set_body(request, body, sizeof(body), &fx.error) ==
 		        DUCKDB_V2_ERROR_INPUT_INVALID);
+		check_empty_body();
 		REQUIRE(duckdb_v2_http_request_set_body(request, nullptr, 0, &fx.error) == DUCKDB_V2_ERROR_INPUT_INVALID);
+		check_empty_body();
 	}
 	REQUIRE(duckdb_v2_http_request_destroy(&request) == DUCKDB_V2_ERROR_NONE);
 	REQUIRE(request == nullptr);
@@ -443,6 +499,53 @@ TEST_CASE("V2 HTTP request: invalid arguments clear the output", "[capi_v2][http
 		REQUIRE(request == nullptr);
 	}
 	REQUIRE(duckdb_v2_http_request_set_body(nullptr, nullptr, 0, &fx.error) == DUCKDB_V2_ERROR_INPUT_INVALID);
+}
+
+TEST_CASE("V2 HTTP request: getter arguments and preserved error slot", "[capi_v2][http_request]") {
+	HTTPRequestFixture fx;
+	DUCKDB_V2_HTTP_METHOD method = DUCKDB_V2_HTTP_METHOD_INVALID;
+	const char *url = nullptr;
+	idx_t length = 0;
+	const void *body = nullptr;
+	idx_t size = 0;
+	REQUIRE(duckdb_v2_http_request_get_method(nullptr, &method, nullptr) == DUCKDB_V2_ERROR_INPUT_INVALID);
+	REQUIRE(duckdb_v2_http_request_get_method(fx.request, nullptr, nullptr) == DUCKDB_V2_ERROR_INPUT_INVALID);
+	REQUIRE(duckdb_v2_http_request_get_url(nullptr, &url, &length, nullptr) == DUCKDB_V2_ERROR_INPUT_INVALID);
+	REQUIRE(duckdb_v2_http_request_get_url(fx.request, nullptr, &length, nullptr) == DUCKDB_V2_ERROR_INPUT_INVALID);
+	REQUIRE(duckdb_v2_http_request_get_url(fx.request, &url, nullptr, nullptr) == DUCKDB_V2_ERROR_INPUT_INVALID);
+	REQUIRE(duckdb_v2_http_request_get_body(nullptr, &body, &size, nullptr) == DUCKDB_V2_ERROR_INPUT_INVALID);
+	REQUIRE(duckdb_v2_http_request_get_body(fx.request, nullptr, &size, nullptr) == DUCKDB_V2_ERROR_INPUT_INVALID);
+	REQUIRE(duckdb_v2_http_request_get_body(fx.request, &body, nullptr, nullptr) == DUCKDB_V2_ERROR_INPUT_INVALID);
+	REQUIRE(duckdb_v2_http_request_set_automatic_retries(nullptr, false, &fx.error) == DUCKDB_V2_ERROR_INPUT_INVALID);
+	REQUIRE(fx.error != nullptr);
+	REQUIRE(duckdb_v2_error_info_set_text(fx.error, "previous error", 14) == DUCKDB_V2_ERROR_NONE);
+	const auto previous_error = fx.error;
+	auto check_error = [&]() {
+		REQUIRE(fx.error == previous_error);
+		DUCKDB_V2_ERROR code = DUCKDB_V2_ERROR_NONE;
+		REQUIRE(duckdb_v2_error_info_get_code(fx.error, &code) == DUCKDB_V2_ERROR_NONE);
+		REQUIRE(code == DUCKDB_V2_ERROR_INPUT_INVALID);
+		const char *text = nullptr;
+		idx_t text_length = 0;
+		REQUIRE(duckdb_v2_error_info_get_text(fx.error, &text, &text_length) == DUCKDB_V2_ERROR_NONE);
+		REQUIRE(text != nullptr);
+		REQUIRE(std::string(text, text_length) == "previous error");
+	};
+	REQUIRE(duckdb_v2_http_request_get_method(fx.request, &method, &fx.error) == DUCKDB_V2_ERROR_NONE);
+	REQUIRE(method == DUCKDB_V2_HTTP_METHOD_GET);
+	check_error();
+	REQUIRE(duckdb_v2_http_request_get_url(fx.request, &url, &length, &fx.error) == DUCKDB_V2_ERROR_NONE);
+	REQUIRE(url != nullptr);
+	REQUIRE(std::string(url, length) == "http://example.com/resource");
+	check_error();
+	REQUIRE(duckdb_v2_http_request_get_body(fx.request, &body, &size, &fx.error) == DUCKDB_V2_ERROR_NONE);
+	REQUIRE(body == nullptr);
+	REQUIRE(size == 0);
+	check_error();
+	for (bool enabled : {false, true}) {
+		REQUIRE(duckdb_v2_http_request_set_automatic_retries(fx.request, enabled, &fx.error) == DUCKDB_V2_ERROR_NONE);
+		check_error();
+	}
 }
 
 TEST_CASE("V2 HTTP request: borrowed headers", "[capi_v2][http_request]") {
@@ -583,7 +686,6 @@ TEST_CASE("V2 HTTP send: concrete methods and current body and headers", "[capi_
 			auto &post = request.Cast<duckdb::PostRequestInfo>();
 			body = post.buffer_in;
 			size = post.buffer_in_len;
-			CHECK_FALSE(post.send_post_as_get_request);
 			break;
 		}
 		case DUCKDB_V2_HTTP_METHOD_OPTIONS:
@@ -763,17 +865,52 @@ TEST_CASE("V2 HTTP send: returned failures are distinct from API errors", "[capi
 	}
 }
 
+TEST_CASE("V2 HTTP send: automatic retries are persistent and method-aware", "[capi_v2][http_request]") {
+	const auto method = GENERATE(DUCKDB_V2_HTTP_METHOD_GET, DUCKDB_V2_HTTP_METHOD_POST, DUCKDB_V2_HTTP_METHOD_PATCH);
+	CAPTURE(method);
+	HTTPRequestFixture fx(method);
+	bool enabled = true;
+	fx.provider->send = [&](duckdb::BaseRequest &request) {
+		CHECK(request.automatic_retries == enabled);
+		return duckdb::make_uniq<duckdb::HTTPResponse>(duckdb::HTTPStatusCode::InternalServerError_500);
+	};
+	for (idx_t send = 0; send < 4; send++) {
+		CAPTURE(send);
+		if (send == 1 || send == 3) {
+			enabled = send == 3;
+			REQUIRE(duckdb_v2_http_request_set_automatic_retries(fx.request, enabled, &fx.error) ==
+			        DUCKDB_V2_ERROR_NONE);
+		}
+		const auto attempts_before = fx.provider->attempts;
+		REQUIRE(duckdb_v2_http_request_send(fx.request, &fx.response, &fx.error) == DUCKDB_V2_ERROR_NONE);
+		REQUIRE(fx.response != nullptr);
+		const bool should_retry = enabled && method == DUCKDB_V2_HTTP_METHOD_GET;
+		REQUIRE(fx.provider->attempts - attempts_before == (should_retry ? 2 : 1));
+		uint32_t status = 0;
+		REQUIRE(duckdb_v2_http_response_get_status(fx.response, &status, &fx.error) == DUCKDB_V2_ERROR_NONE);
+		REQUIRE(status == 500);
+		REQUIRE(fx.StopReason() ==
+		        (should_retry ? DUCKDB_V2_HTTP_RETRY_STOP_REASON_RETRY_LIMIT : DUCKDB_V2_HTTP_RETRY_STOP_REASON_NONE));
+		REQUIRE(duckdb_v2_http_response_destroy(&fx.response) == DUCKDB_V2_ERROR_NONE);
+	}
+}
+
 TEST_CASE("V2 HTTP request: editable only outside send", "[capi_v2][http_request]") {
 	HTTPRequestFixture fx(DUCKDB_V2_HTTP_METHOD_PUT);
 	HTTPRequestActivityState state(fx);
 	bool provider_throws = false;
 	bool retry = false;
 	idx_t expected_attempts = 1;
+	SECTION("success without a retry") {
+	}
 	SECTION("success through a retry") {
 		retry = true;
 		expected_attempts = 2;
 	}
-	SECTION("callback error") {
+	SECTION("headers callback error") {
+		state.fail_headers = true;
+	}
+	SECTION("content callback error") {
 		state.fail_content = true;
 	}
 	SECTION("provider exception after callbacks") {
@@ -782,22 +919,26 @@ TEST_CASE("V2 HTTP request: editable only outside send", "[capi_v2][http_request
 	const std::string body("a\0b", 3);
 	const std::string replacement("c\0d", 3);
 	duckdb::reference<const std::string> expected_body(body);
+	state.expected_body = body.data();
+	state.expected_body_size = body.size();
 	fx.provider->send = [&](duckdb::BaseRequest &request) {
-		auto response = duckdb::make_uniq<duckdb::HTTPResponse>(retry && fx.provider->attempts == 1
-		                                                            ? duckdb::HTTPStatusCode::InternalServerError_500
-		                                                            : duckdb::HTTPStatusCode::OK_200);
+		const bool retryable_response = !state.automatic_retries || (retry && fx.provider->attempts == 1);
+		auto response = duckdb::make_uniq<duckdb::HTTPResponse>(
+		    retryable_response ? duckdb::HTTPStatusCode::InternalServerError_500 : duckdb::HTTPStatusCode::OK_200);
 		// Bound unexpected recursion if a nested send reaches the provider.
 		CHECK(fx.provider->attempts <= expected_attempts);
 		if (fx.provider->attempts > expected_attempts) {
 			return response;
 		}
 		CHECK(request.headers.GetHeaderValue("X-Test") == state.expected_value);
+		CHECK(request.automatic_retries == state.automatic_retries);
 		const auto &put = request.Cast<duckdb::PutRequestInfo>();
 		CHECK(put.buffer_in == duckdb::const_data_ptr_cast(expected_body.get().data()));
 		CHECK(put.buffer_in_len == expected_body.get().size());
 		if (request.OnResponseHeaders(std::move(response))) {
 			request.OnResponseContent(duckdb::const_data_ptr_cast("body"), 4);
 		}
+		CHECK(request.automatic_retries == state.automatic_retries);
 		if (provider_throws) {
 			throw duckdb::IOException("provider threw after callbacks");
 		}
@@ -815,7 +956,7 @@ TEST_CASE("V2 HTTP request: editable only outside send", "[capi_v2][http_request
 	REQUIRE(duckdb_v2_http_request_set_on_content(fx.request, HTTPRequestActivityState::Content, &state, &fx.error) ==
 	        DUCKDB_V2_ERROR_NONE);
 	const auto code = duckdb_v2_http_request_send(fx.request, &fx.response, &fx.error);
-	if (state.fail_content) {
+	if (state.fail_headers || state.fail_content) {
 		REQUIRE(code == DUCKDB_V2_ERROR_IO_EOF);
 		REQUIRE(fx.response == nullptr);
 	} else if (provider_throws) {
@@ -827,13 +968,18 @@ TEST_CASE("V2 HTTP request: editable only outside send", "[capi_v2][http_request
 	}
 	REQUIRE(fx.provider->attempts == expected_attempts);
 	REQUIRE(state.headers_calls == expected_attempts);
-	REQUIRE(state.content_calls == expected_attempts);
+	const idx_t skipped_content_calls = state.fail_headers ? 1 : 0;
+	REQUIRE(state.content_calls == expected_attempts - skipped_content_calls);
 	REQUIRE(std::string(state.borrowed_value, size) == "first");
 	REQUIRE(duckdb_v2_http_response_destroy(&fx.response) == DUCKDB_V2_ERROR_NONE);
 
-	state.fail_content = provider_throws = retry = false;
+	state.fail_headers = state.fail_content = provider_throws = retry = false;
+	state.automatic_retries = false;
+	REQUIRE(duckdb_v2_http_request_set_automatic_retries(fx.request, false, &fx.error) == DUCKDB_V2_ERROR_NONE);
 	expected_attempts++;
 	expected_body = replacement;
+	state.expected_body = replacement.data();
+	state.expected_body_size = replacement.size();
 	state.expected_value = "second";
 	REQUIRE(duckdb_v2_http_headers_remove_all(state.headers, "X-Test", 6, &fx.error) == DUCKDB_V2_ERROR_NONE);
 	REQUIRE(duckdb_v2_http_headers_append(state.headers, "X-Test", 6, "temporary", 9, &fx.error) ==
@@ -851,8 +997,9 @@ TEST_CASE("V2 HTTP request: editable only outside send", "[capi_v2][http_request
 	REQUIRE(duckdb_v2_http_request_send(fx.request, &fx.response, &fx.error) == DUCKDB_V2_ERROR_NONE);
 	REQUIRE(fx.provider->attempts == expected_attempts);
 	REQUIRE(state.headers_calls == expected_attempts);
-	REQUIRE(state.content_calls == expected_attempts);
+	REQUIRE(state.content_calls == expected_attempts - skipped_content_calls);
 	REQUIRE(std::string(state.borrowed_value, size) == "second");
+	REQUIRE(duckdb_v2_http_request_set_automatic_retries(fx.request, true, &fx.error) == DUCKDB_V2_ERROR_NONE);
 	REQUIRE(duckdb_v2_http_request_destroy(&fx.request) == DUCKDB_V2_ERROR_NONE);
 	REQUIRE(fx.request == nullptr);
 }
