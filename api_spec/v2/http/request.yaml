@@ -335,6 +335,31 @@ functions:
   #---------------------------------------------------------------------------------------------------------------------
   # Request controls
   #---------------------------------------------------------------------------------------------------------------------
+  http_request_set_automatic_retries:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-29"]
+    description: |
+      Sets whether DuckDB automatically retries eligible failures. Enabled by default. When false, each send makes at
+      most one attempt. The choice persists across sends. Redirect following is controlled separately by
+      `[[http_session_set_follow_redirects]]`.
+
+      Only call on an owned request while it is not being sent. Otherwise returns `ERROR_INPUT_INVALID`.
+    role: setter
+    belongs_to: http_request
+    parameters:
+      request:
+        type: http_request
+        description: The owned request.
+      automatic_retries:
+        type: bool
+        description: Whether to enable automatic retries.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
   http_request_get_follow_redirects:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-24"]
@@ -468,8 +493,9 @@ functions:
       cancellation.
 
       Uses the request's captured configuration and attached `[[http_budget]]`, or a fresh budget with its captured
-      retry defaults. DuckDB manages admission and backoff, and never automatically retries POST or PATCH. Caller-driven
-      resends follow the budget's preparation rules. A finished budget returns `ERROR_INPUT_INVALID` without an attempt.
+      retry defaults. DuckDB manages admission and backoff. Automatic retries exclude POST and PATCH and can be disabled
+      with `[[http_request_set_automatic_retries]]`. Caller-driven resends follow the budget's preparation rules. A
+      finished budget returns `ERROR_INPUT_INVALID` without an attempt.
 
       Without an attached budget, DuckDB settles quota from the final result and retry decision. Request errors take
       precedence over status, including after a delivery stop. A policy-requested retry makes the attempt unsuccessful
