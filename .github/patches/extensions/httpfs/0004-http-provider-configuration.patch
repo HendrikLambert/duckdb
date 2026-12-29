@@ -1,5 +1,5 @@
 diff --git a/src/http/httpfs.cpp b/src/http/httpfs.cpp
-index e5595d2..5f58ed6 100644
+index e5595d2..1826b74 100644
 --- a/src/http/httpfs.cpp
 +++ b/src/http/httpfs.cpp
 @@ -51,15 +51,33 @@ void HTTPFSUtil::PrepareAttempt(BaseRequest &request, idx_t attempt, idx_t max_a
@@ -85,7 +85,7 @@ index e5595d2..5f58ed6 100644
  		}
  	}
 
-@@ -120,56 +111,59 @@ private:
+@@ -120,57 +111,43 @@ private:
  		}
  	}
 
@@ -110,37 +110,10 @@ index e5595d2..5f58ed6 100644
 -				secret_type_count = provider_secret_types.size();
 -			}
 -			return make_uniq<KeyValueSecretReader>(context, info, s3_secret_types.data(), secret_type_count);
-+private:
-+	Context &context;
-+	unique_ptr<HTTPFSParams> result;
-+};
-+
-+static bool IsS3Path(Context &context, optional_ptr<FileLookupInfo> info) {
-+	if (!info) {
-+		return false;
-+	}
-+	auto &db = context.GetDatabase();
-+	auto aliases = S3UrlScheme::GetAliasPrefixes(db.config);
-+	return S3UrlScheme::TryMatch(info->file.path, aliases).has_value();
-+}
-+
-+static unique_ptr<KeyValueSecretReader> ResolveHTTPSecret(Context &context, optional_ptr<FileLookupInfo> info) {
-+	if (IsS3Path(context, info)) {
-+		auto provider_secret_types = S3SecretConfig::SecretTypes();
-+		vector<const char *> s3_secret_types(provider_secret_types.begin(), provider_secret_types.end());
-+		s3_secret_types.push_back("http");
-+		idx_t secret_type_count = s3_secret_types.size();
-+		Value merge_http_secret_into_s3_request;
-+		context.TryGetCurrentSetting("merge_http_secret_into_s3_request", merge_http_secret_into_s3_request);
-+		if (!merge_http_secret_into_s3_request.IsNull() && !merge_http_secret_into_s3_request.GetValue<bool>()) {
-+			secret_type_count = provider_secret_types.size();
- 		}
+-		}
 -		return make_uniq<KeyValueSecretReader>(context, info, "http");
-+		return make_uniq<KeyValueSecretReader>(context, info, s3_secret_types.data(), secret_type_count);
- 	}
-+	return make_uniq<KeyValueSecretReader>(context, info, "http");
-+}
-
+-	}
+-
 -	void ReadSecrets(KeyValueSecretReader &settings_reader) {
 -		string proxy_setting;
 -		if (settings_reader.TryGetSecretKey<string>("http_proxy", proxy_setting) && !proxy_setting.empty()) {
@@ -159,6 +132,22 @@ index e5595d2..5f58ed6 100644
 -		if (settings_reader.TryGetSecretKey("extra_http_headers", extra_headers)) {
 -			MergeExtraHeaders(extra_headers);
 -		}
+-	}
+-
+ private:
+ 	Context &context;
+-	optional_ptr<FileLookupInfo> info;
+ 	unique_ptr<HTTPFSParams> result;
+ };
+
++static unique_ptr<KeyValueSecretReader> ResolveHTTPSecret(Context &context, optional_ptr<FileLookupInfo> info) {
++	auto reader = S3SecretConfig::TryResolveHTTPSecret(context, info);
++	if (reader) {
++		return reader;
++	}
++	return make_uniq<KeyValueSecretReader>(context, info, "http");
++}
++
 +unique_ptr<HTTPFSParams> HTTPFSUtil::InitializeBaseParameters(HTTPFSUtil &http_util, Context &context) {
 +	return HTTPParametersInitializer::Create(http_util, context);
 +}
@@ -171,26 +160,22 @@ index e5595d2..5f58ed6 100644
 +		HTTPUtil::ParseHTTPProxyHost(proxy_setting, host, port);
 +		params.http_proxy = host;
 +		params.http_proxy_port = port;
- 	}
++	}
 +	params.override_verify_ssl = secret.TryGetSecretKey<bool>("verify_ssl", params.verify_ssl);
 +	secret.TryGetSecretKey<string>("http_proxy_username", params.http_proxy_username);
 +	secret.TryGetSecretKey<string>("http_proxy_password", params.http_proxy_password);
 +	secret.TryGetSecretKey<string>("bearer_token", params.bearer_token);
-
--private:
--	Context &context;
--	optional_ptr<FileLookupInfo> info;
--	unique_ptr<HTTPFSParams> result;
--};
++
 +	Value extra_headers;
 +	if (secret.TryGetSecretKey("extra_http_headers", extra_headers)) {
 +		MergeExtraHeaders(params, extra_headers);
 +	}
 +}
-
++
  unique_ptr<HTTPParams> HTTPFSUtil::InitializeParameters(Context &context, optional_ptr<FileLookupInfo> info) {
  	auto result = InitializeRawParameters(*this, context, info);
-@@ -181,7 +175,10 @@ unique_ptr<HTTPParams> HTTPFSUtil::InitializeParameters(Context &context, option
+ 	result->RefreshTransportReuseDomain();
+@@ -181,7 +158,10 @@ unique_ptr<HTTPParams> HTTPFSUtil::InitializeParameters(Context &context, option
 
  unique_ptr<HTTPFSParams> HTTPFSUtil::InitializeRawParameters(HTTPFSUtil &http_util, Context &context,
                                                               optional_ptr<FileLookupInfo> info) {
@@ -227,8 +212,89 @@ index 77ed000..8ae664c 100644
  	static unique_ptr<HTTPFSParams> InitializeRawParameters(HTTPFSUtil &http_util, Context &context,
  	                                                        optional_ptr<FileLookupInfo> info);
  	unique_ptr<HTTPClient> InitializeClient(HTTPParams &http_params, const string &proto_host_port) override;
+diff --git a/src/include/s3/s3_provider.hpp b/src/include/s3/s3_provider.hpp
+index 0ff0378..4f86220 100644
+--- a/src/include/s3/s3_provider.hpp
++++ b/src/include/s3/s3_provider.hpp
+@@ -4,14 +4,19 @@
+ #include "duckdb/common/common.hpp"
+ #include "duckdb/common/optional.hpp"
+ #include "duckdb/common/optional_idx.hpp"
++#include "duckdb/common/optional_ptr.hpp"
++#include "duckdb/common/unique_ptr.hpp"
+ #include "duckdb/common/unordered_map.hpp"
+ #include "http/http_object_version.hpp"
+
+ namespace duckdb {
+
++class Context;
+ class CreateSecretFunction;
+ struct DBConfig;
++struct FileLookupInfo;
+ class KeyValueSecret;
++class KeyValueSecretReader;
+ class NormalizedS3Endpoint;
+ class Value;
+ struct CreateSecretInput;
+@@ -74,6 +79,9 @@ struct S3SecretConfig {
+ 	static const array<const char *, 4> &SecretTypes();
+ 	static const array<const char *, 14> &CredentialMaterialKeys();
+
++	//! Returns nullptr for non-S3 paths, otherwise a reader even when no secret matches.
++	static unique_ptr<KeyValueSecretReader> TryResolveHTTPSecret(Context &context, optional_ptr<FileLookupInfo> info);
++
+ 	static vector<string> DefaultSecretScope(const string &secret_type);
+ 	static void SetSecretNamedParameters(const string &secret_type, CreateSecretFunction &function);
+ 	static void ApplySecretDefaults(const CreateSecretInput &input, KeyValueSecret &secret);
+diff --git a/src/s3/s3_provider.cpp b/src/s3/s3_provider.cpp
+index b2dc611..4391adc 100644
+--- a/src/s3/s3_provider.cpp
++++ b/src/s3/s3_provider.cpp
+@@ -3,11 +3,14 @@
+ #include "s3/s3_auth.hpp"
+ #include "http/httpfs.hpp"
+
++#include "duckdb/common/file_lookup_info.hpp"
+ #include "duckdb/common/string_util.hpp"
+ #include "duckdb/common/http_util.hpp"
+ #include "duckdb/common/limits.hpp"
+ #include "duckdb/common/types/value.hpp"
+ #include "duckdb/main/config.hpp"
++#include "duckdb/main/context.hpp"
++#include "duckdb/main/database.hpp"
+ #include "duckdb/main/extension_entries.hpp"
+ #include "duckdb/main/secret/secret.hpp"
+
+@@ -234,6 +237,27 @@ const array<const char *, 4> &S3SecretConfig::SecretTypes() {
+ 	return SECRET_TYPES;
+ }
+
++unique_ptr<KeyValueSecretReader> S3SecretConfig::TryResolveHTTPSecret(Context &context,
++                                                                      optional_ptr<FileLookupInfo> info) {
++	if (!info) {
++		return nullptr;
++	}
++	auto aliases = S3UrlScheme::GetAliasPrefixes(context.GetDatabase().config);
++	if (!S3UrlScheme::TryMatch(info->file.path, aliases)) {
++		return nullptr;
++	}
++	auto provider_secret_types = SecretTypes();
++	vector<const char *> s3_secret_types(provider_secret_types.begin(), provider_secret_types.end());
++	s3_secret_types.push_back("http");
++	idx_t secret_type_count = s3_secret_types.size();
++	Value merge_http_secret_into_s3_request;
++	context.TryGetCurrentSetting("merge_http_secret_into_s3_request", merge_http_secret_into_s3_request);
++	if (!merge_http_secret_into_s3_request.IsNull() && !merge_http_secret_into_s3_request.GetValue<bool>()) {
++		secret_type_count = provider_secret_types.size();
++	}
++	return make_uniq<KeyValueSecretReader>(context, info, s3_secret_types.data(), secret_type_count);
++}
++
+ const array<const char *, 14> &S3SecretConfig::CredentialMaterialKeys() {
+ 	static constexpr array<const char *, 14> CREDENTIAL_MATERIAL_KEYS = {
+ 	    "key_id",     "secret",   "session_token",          "region",         "endpoint",     "kms_key_id",
 diff --git a/test/unittest/http/http_request_session_test.cpp b/test/unittest/http/http_request_session_test.cpp
-index 11db5b7..73933c5 100644
+index 11db5b7..de4bfe8 100644
 --- a/test/unittest/http/http_request_session_test.cpp
 +++ b/test/unittest/http/http_request_session_test.cpp
 @@ -1,5 +1,10 @@
@@ -242,7 +308,7 @@ index 11db5b7..73933c5 100644
  #include "http/http_request_session.hpp"
  #include "s3/s3fs.hpp"
 
-@@ -120,6 +125,134 @@ static HTTPFSParams CreateParams(TrackingHTTPUtil &http_util) {
+@@ -120,6 +125,219 @@ static HTTPFSParams CreateParams(TrackingHTTPUtil &http_util) {
 
  } // namespace
 
@@ -372,6 +438,91 @@ index 11db5b7..73933c5 100644
 +		REQUIRE_THROWS_WITH(HTTPFSUtil::ApplySecret(params, reader), Catch::Contains("must not be NULL"));
 +	}
 +	CHECK(params.extra_headers.at("X-Base") == "base");
++}
++
++TEST_CASE("S3 HTTP parameters preserve secret selection policy", "[httpfs][request-session][s3]") {
++	DuckDB db(nullptr);
++	Connection con(db);
++	HTTPTestHelper::RequireQueryOk(con, "SET allow_persistent_secrets=false");
++	HTTPTestHelper::LoadExtension(db);
++	HTTPTestHelper::RequireQueryOk(con, "SET extra_http_headers=MAP {'X-Base': 'base'}");
++	HTTPTestHelper::RequireQueryOk(con, "SET s3_url_scheme_aliases=['oss']");
++	HTTPTestHelper::RequireQueryOk(con, "CREATE SECRET pick_http (TYPE http, SCOPE '', "
++	                                    "EXTRA_HTTP_HEADERS MAP {'X-Selected': 'http', 'X-HTTP': 'http'})");
++	for (const auto &type : {"s3", "r2", "gcs", "aws"}) {
++		HTTPTestHelper::RequireQueryOk(con, "CREATE SECRET pick_" + string(type) + " (TYPE " + type +
++		                                        ", PROVIDER config, SCOPE '', EXTRA_HTTP_HEADERS MAP {'X-Selected': '" +
++		                                        type + "'})");
++	}
++	auto &context = con.context->GetContext();
++	auto &http_util = HTTPFSUtil::GetHTTPUtil(context).Cast<HTTPFSUtil>();
++	auto initialize = [&](const string &path) {
++		FileLookupInfo info(path);
++		return HTTPFSUtil::InitializeRawParameters(http_util, context, info);
++	};
++
++	SECTION("The first matching provider type wins without merging HTTP fields") {
++		con.BeginTransaction();
++		for (const auto &type : {"s3", "r2", "gcs", "aws", "http"}) {
++			for (const auto &scheme : {"s3", "s3a", "s3n", "r2", "gcs", "gs", "oss"}) {
++				INFO(type);
++				INFO(scheme);
++				auto params = initialize(string(scheme) + "://bucket/file");
++				CHECK(params->extra_headers.at("X-Selected") == type);
++				CHECK(params->extra_headers.at("X-Base") == "base");
++				CHECK(params->extra_headers.count("X-HTTP") == (string(type) == "http" ? 1 : 0));
++			}
++			HTTPTestHelper::RequireQueryOk(con, "DROP SECRET pick_" + string(type));
++		}
++		con.Commit();
++	}
++	SECTION("A selected secret without HTTP fields still prevents HTTP fallback") {
++		HTTPTestHelper::RequireQueryOk(con, "CREATE OR REPLACE SECRET pick_s3 (TYPE s3, SCOPE '')");
++		con.BeginTransaction();
++		auto params = initialize("s3://bucket/file");
++		CHECK(params->extra_headers.size() == 1);
++		CHECK(params->extra_headers.at("X-Base") == "base");
++		con.Commit();
++	}
++	SECTION("Only configured aliases use S3 selection") {
++		for (const auto &aliases : {"['oss']", "[]"}) {
++			HTTPTestHelper::RequireQueryOk(con, "SET s3_url_scheme_aliases=" + string(aliases));
++			con.BeginTransaction();
++			auto params = initialize("oss://bucket/file");
++			CHECK(params->extra_headers.at("X-Selected") == (string(aliases) == "[]" ? "http" : "s3"));
++			CHECK(initialize("https://example.invalid/file")->extra_headers.at("X-Selected") == "http");
++			con.Commit();
++		}
++	}
++	SECTION("Disabling S3 HTTP fallback leaves ordinary HTTP lookup enabled") {
++		for (const auto &type : {"s3", "r2", "gcs", "aws"}) {
++			HTTPTestHelper::RequireQueryOk(con, "DROP SECRET pick_" + string(type));
++		}
++		for (const auto enabled : {true, false}) {
++			HTTPTestHelper::RequireQueryOk(con, string("SET merge_http_secret_into_s3_request=") +
++			                                        (enabled ? "true" : "false"));
++			con.BeginTransaction();
++			for (const auto &scheme : {"s3", "s3a", "s3n", "r2", "gcs", "gs", "oss"}) {
++				auto params = initialize(string(scheme) + "://bucket/file");
++				CHECK(params->extra_headers.count("X-HTTP") == (enabled ? 1 : 0));
++				CHECK(params->extra_headers.at("X-Base") == "base");
++			}
++			FileLookupInfo named("s3://bucket/file");
++			named.file.extended_info = make_shared_ptr<ExtendedOpenFileInfo>();
++			named.file.extended_info->options[ExtendedOpenFileInfo::SECRET_OPTION] = Value("pick_http");
++			if (enabled) {
++				CHECK(HTTPFSUtil::InitializeRawParameters(http_util, context, named)->extra_headers.at("X-Selected") ==
++				      "http");
++			} else {
++				REQUIRE_THROWS_WITH(HTTPFSUtil::InitializeRawParameters(http_util, context, named),
++				                    Catch::Contains("which this read does not take"));
++			}
++			CHECK(initialize("https://example.invalid/file")->extra_headers.at("X-Selected") == "http");
++			CHECK(HTTPFSUtil::InitializeRawParameters(http_util, context, nullptr)->extra_headers.at("X-Selected") ==
++			      "http");
++			con.Commit();
++		}
++	}
 +}
 +
  TEST_CASE("HTTP request snapshots are immutable and checked", "[httpfs][request-session]") {
