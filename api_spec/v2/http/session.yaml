@@ -8,20 +8,14 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-11-17"]
     description: |
-      Creates a base HTTP session from the caller's configuration scope. It captures the currently registered HTTP
-      provider, its initialized private settings and header defaults. Core captures retry defaults separately. No secret
-      is selected, looked up or applied during creation.
+      Captures the caller's registered HTTP provider, initialized private settings, header defaults and core retry
+      defaults, without selecting, looking up or applying a secret.
 
-      The context is borrowed only during this call. The provider captures the values and resources it needs, without
-      retaining the context or its borrowed config and filesystem handles. The session can outlive the callback that
-      supplied the context.
+      The context and its config/filesystem handles are borrowed only during this call. The session can outlive the
+      callback, but must be destroyed with `[[http_session_destroy]]` before its database instance.
 
-      Use `[[http_session_apply_secret]]` to derive a session from these captured defaults and selected secret values.
-      Derived sessions retain this base configuration. Create a new base session to pick up changed settings or a
-      different registered provider.
-
-      The caller owns the returned session and must destroy it with `[[http_session_destroy]]` before its database
-      instance is destroyed.
+      Use `[[http_session_apply_secret]]` for selected credentials. Create a new base session to capture changed
+      settings or a different provider.
     parameters:
       context:
         type: context
@@ -42,12 +36,8 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-09"]
     description: |
-      Creates a base HTTP session from a connection's configuration scope, with the same capture and ownership semantics
-      as `[[http_session_create_from_context]]`. No secret lookup is performed.
-
-      Use `[[http_session_create_from_context]]` from callbacks on this connection. The connection is used only during
-      creation, so the session can outlive it. Destroy the session before the connection's database instance is
-      destroyed.
+      Like `[[http_session_create_from_context]]`, using a connection's configuration scope. The session can outlive the
+      connection, but not its database instance. From callbacks on this connection, use the context-based function.
     parameters:
       connection:
         type: connection
@@ -64,34 +54,70 @@ functions:
           `[[error_info_destroy]]`.
     return_type: ERROR
 
+  http_session_set_follow_redirects:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Sets whether requests created from this session permit automatic redirect following. New base sessions permit it.
+      Existing requests and derived sessions keep their captured policy. Synchronize this call against all other access
+      to the session handle.
+    role: setter
+    belongs_to: http_session
+    parameters:
+      session:
+        type: http_session
+        description: The session to configure.
+      follow_redirects:
+        type: bool
+        description: Whether the provider may follow redirects.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_session_require_server_certificate_verification:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-29"]
+    description: |
+      Requires server certificate verification for TLS transfers by newly created requests, regardless of provider
+      settings or secrets. Existing requests and derived sessions are unchanged. The requirement cannot be cleared on
+      this session. New base sessions have no additional requirement, leaving verification to provider configuration.
+
+      Synchronize this call against all other access to the session handle.
+    role: method
+    belongs_to: http_session
+    parameters:
+      session:
+        type: http_session
+        description: The session to configure.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
   http_session_apply_secret:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-29"]
     description: |
-      Creates a new session using the input session's original captured defaults and the supplied secret. The input can
-      be a base session or a session previously derived with this function. Its provider, base settings and retry
-      defaults remain the same, even if current settings or the registered provider have changed. Neither the input
-      session nor its requests are modified.
+      Creates a distinct session from the original captured provider, base settings and retry defaults plus the supplied
+      secret, without changing existing sessions or requests. Replaces the previous secret's contribution rather than
+      layering over it. Omitted values fall back to base defaults. NULL restores base settings and headers without
+      invoking the provider's apply-secret callback. The result inherits the input session's redirect policy and
+      certificate verification requirement, including when the secret is NULL.
 
-      Applying a secret replaces the previous secret's contribution rather than layering over it. Applying B to a
-      session derived with A is equivalent to applying B directly to the original base. Values omitted by B fall back to
-      the captured defaults, and headers contributed only by A disappear. Passing NULL creates a session using only the
-      original base settings and header defaults, without invoking the provider's apply-secret callback.
+      Supply resolved secret values. This call does not select, reload, renew or store them. The provider prepares HTTP
+      settings and headers before returning. Use credentials only for appropriate destinations. URL access checks still
+      apply when sending.
 
-      The caller supplies resolved secret values, for example from a secret lookup or credential renewal. This call does
-      not select, reload, renew or store a secret. Reusing an old secret handle reuses its copied values. The provider
-      interprets the HTTP-related values and prepares private transport state and header defaults before this call
-      returns. The caller is responsible for using those credentials only for appropriate destinations. URL access
-      checks still apply when requests are sent.
+      Inputs are borrowed only during this call, no context is needed. The result can outlive the input session, base
+      handle and secret, but not the database instance. Failure leaves the output NULL and existing state unchanged.
 
-      No context is needed. The input session and secret are borrowed only during this call, and the result retains its
-      captured state independently of both. It can outlive the input session, the original base handle and the secret
-      handle. On failure, the output is NULL and existing sessions and requests remain unchanged.
-
-      Applying a secret neither admits another attempt nor resets a budget or invalidates connections. To continue a
-      logical operation after refresh, create requests from the returned session and attach the same `[[http_budget]]`,
-      using correction admission before resending. The caller owns the returned session and must destroy it before its
-      database instance is destroyed.
+      Does not admit attempts, reset budgets or invalidate connections. To continue an operation after refresh, create
+      requests from the new session, attach the same budget and obtain correction admission before resending.
     parameters:
       session:
         type: http_session
@@ -117,18 +143,15 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-28"]
     description: |
-      Invalidates reusable connections associated with the session's captured provider. This can affect other sessions
-      using that provider. Idle affected connections are discarded, and affected connections already in use cannot
-      return to the pool after their current attempts finish. Running transfers are not canceled.
+      Invalidates reusable connections for the captured provider and may affect other sessions using it. Discards idle
+      connections and prevents in-use connections from returning to the pool, without canceling transfers.
 
-      Use this when the caller detects a suspect connection from an otherwise completed HTTP response. Invalidation is
-      independent of retry admission, consumes no budget and can be requested even when another attempt will not be
-      made. It changes neither session configuration nor request snapshots. Later attempts, including those of
-      already-created requests, acquire connections under the new invalidation state.
+      Use after detecting a suspect connection during response validation, even if no retry follows. Consumes no budget
+      and changes no configuration. Later attempts, including those of existing requests, use the new invalidation
+      state.
 
-      Keep the originating session or one derived from it alive through response validation if it may require
-      invalidation. Requests can outlive their session for sending, but do not themselves provide this operation. An
-      unrelated base session may have captured a different provider.
+      Keep the originating session or a derived one alive through validation. Requests do not expose this operation, and
+      an unrelated base session may have captured a different provider.
     parameters:
       session:
         type: http_session
@@ -144,12 +167,9 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-11-17"]
     description: |
-      Destroys the session and sets its handle to NULL. Derived sessions, requests and budgets retain what they need
-      independently and remain usable. Destroying a session does not cancel requests or replace explicit connection
-      invalidation.
-
-      Null-safe: passing a null pointer or null handle is a no-op. The caller must synchronize destruction against all
-      access to the session.
+      Destroys the session and sets its handle to NULL. Derived sessions, requests and budgets remain usable. Does not
+      cancel requests or replace explicit connection invalidation. A NULL pointer or handle is a no-op. Synchronize
+      destruction against all access to the session.
     parameters:
       session:
         type: http_session

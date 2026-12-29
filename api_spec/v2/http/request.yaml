@@ -176,6 +176,96 @@ functions:
           `[[error_info_destroy]]`.
     return_type: ERROR
 
+  #---------------------------------------------------------------------------------------------------------------------
+  # Request data
+  #---------------------------------------------------------------------------------------------------------------------
+  http_request_get_method:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: Reads the request method. Works on owned requests and borrowed provider views.
+    role: getter
+    belongs_to: http_request
+    parameters:
+      request:
+        type: http_request
+        description: The request.
+      method:
+        type: HTTP_METHOD
+        indirection: 1
+        kind: OUT
+        description: Receives the method.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_request_get_url:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Borrows the complete request URL. On a provider view this is the URL for this attempt, before any redirects. The
+      bytes remain valid for the lifetime of the request handle and are not guaranteed to be null-terminated.
+    role: getter
+    belongs_to: http_request
+    parameters:
+      request:
+        type: http_request
+        description: The request.
+      url:
+        type: char
+        indirection: 2
+        const: true
+        kind: OUT_BORROW
+        description: Receives the borrowed URL.
+      url_length:
+        type: idx
+        indirection: 1
+        kind: OUT
+        description: Receives the length of the URL in bytes.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_request_get_body:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Borrows the request body without copying it. The bytes remain valid until the body changes or the request handle
+      is no longer valid. A provider borrow ends when its send callback returns.
+
+      With no body, `data` is NULL and `size` is zero. An empty body has a non-NULL data pointer and size zero. PUT,
+      POST and PATCH imply an empty body when none was explicitly set. Provider views can also represent native requests
+      with a body on another method, including GET. A non-NULL pointer indicates a body to send, regardless of its size
+      or method.
+    role: getter
+    belongs_to: http_request
+    parameters:
+      request:
+        type: http_request
+        description: The request.
+      data:
+        type: void
+        indirection: 2
+        const: true
+        kind: OUT_BORROW
+        description: Receives borrowed body bytes, or NULL when no body is present.
+      size:
+        type: idx
+        indirection: 1
+        kind: OUT
+        description: Receives the number of body bytes.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
   http_request_get_headers:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-11-17"]
@@ -235,6 +325,60 @@ functions:
       size:
         type: idx
         description: The length of `data` in bytes.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  #---------------------------------------------------------------------------------------------------------------------
+  # Request controls
+  #---------------------------------------------------------------------------------------------------------------------
+  http_request_get_follow_redirects:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Reads whether this request permits automatic redirect following. When false, return the redirect response without
+      following it. This is request-local and must not be inferred from previously configured client state.
+    role: getter
+    belongs_to: http_request
+    parameters:
+      request:
+        type: http_request
+        description: The request.
+      follow_redirects:
+        type: bool
+        indirection: 1
+        kind: OUT
+        description: Receives whether redirects may be followed.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_request_get_require_server_certificate_verification:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-29"]
+    description: |
+      Reads whether this request requires server certificate verification for TLS transfers regardless of provider
+      settings or secrets. Works on owned requests and borrowed provider views. A false result does not disable
+      verification, it leaves the decision to the captured provider configuration.
+
+      Providers must honor a true result, including with reused clients and redirects, or report a terminal error.
+    role: getter
+    belongs_to: http_request
+    parameters:
+      request:
+        type: http_request
+        description: The request.
+      required:
+        type: bool
+        indirection: 1
+        kind: OUT
+        description: On success, receives whether server certificate verification is required.
       err:
         type: error_info
         indirection: 1

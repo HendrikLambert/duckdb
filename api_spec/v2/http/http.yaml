@@ -90,10 +90,11 @@ handles:
       session derived from this original base and selected secret values, without modifying its input or rereading
       settings.
 
-      Each session's effective configuration stays fixed. Applying another secret replaces the previous secret's
-      contribution, falling back to the original defaults for omitted values. Derived sessions retain the base
-      independently of the original handle. Create a new base session to capture changed settings or a different
-      provider.
+      Captured provider settings, header defaults and retry defaults stay fixed. Use
+      `[[http_session_set_follow_redirects]]` to change redirect policy for new requests. Applying another secret
+      replaces the previous secret's contribution, falling back to the original defaults for omitted values. Derived
+      sessions retain the base independently of the original handle. Create a new base session to capture changed
+      settings or a different provider.
 
       `[[http_request_create]]` captures this state for every send and retry of the request. Requests and
       `[[http_budget_create]]` retain what they need independently of the session and can outlive it. Replacing a
@@ -104,9 +105,9 @@ handles:
       session does not itself invalidate pooled connections. Use `[[http_session_invalidate_connections]]` when a caller
       detects a suspect connection.
 
-      Sessions support concurrent use. Synchronize destruction against access to the session handle. Destruction does
-      not wait for or cancel existing requests. Destroy the session and its requests before their database instance is
-      destroyed.
+      Sessions support concurrent use, except configuration changes and destruction must be synchronized against all
+      access to the session handle. Destruction does not wait for or cancel existing requests. Destroy the session and
+      its requests before their database instance is destroyed.
     cleanup_with: http_session_destroy
 
   http_budget:
