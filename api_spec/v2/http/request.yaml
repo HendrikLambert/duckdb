@@ -156,8 +156,8 @@ functions:
       Attach the budget before the logical operation's first send. Earlier sends without it used separate budgets and
       cannot be included retroactively.
 
-      Sends with an attached budget do not settle its final outcome. The caller uses `[[http_budget_finish]]` after
-      validating the logical operation. Attaching a finished budget returns `ERROR_INPUT_INVALID`.
+      Sends with an attached budget do not settle quota or change its recorded outcome. Use
+      `[[http_budget_set_outcome]]` to record logical failure before `[[http_budget_destroy]]` settles the budget.
 
       The request borrows the budget until the attachment is cleared or replaced, or the request is destroyed.
     role: setter
@@ -492,13 +492,12 @@ functions:
 
       Uses the request's captured configuration and attached `[[http_budget]]`, or a fresh budget with its captured
       retry defaults. DuckDB manages admission and backoff. Automatic retries exclude POST and PATCH and can be disabled
-      with `[[http_request_set_automatic_retries]]`. Caller-driven resends follow the budget's preparation rules. A
-      finished budget returns `ERROR_INPUT_INVALID` without an attempt.
+      with `[[http_request_set_automatic_retries]]`. Caller-driven resends follow the budget's preparation rules.
 
       Without an attached budget, DuckDB settles quota from the final result and retry decision. Request errors take
       precedence over status, including after a delivery stop. A policy-requested retry makes the attempt unsuccessful
       for quota settlement even if admission is refused. Callback errors and exceptions also count as failure. Attached
-      budgets are settled only by `[[http_budget_finish]]`.
+      budgets retain their recorded outcome and are settled only by `[[http_budget_destroy]]`.
 
       Callback support depends on the provider and method. Callbacks run one at a time before return, excluding
       informational responses and followed redirects. They must not modify, resend or destroy the active request, or

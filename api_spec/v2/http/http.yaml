@@ -126,8 +126,9 @@ handles:
       An allowed preparation counts as a retry or correction even if the next send never happens. A refused preparation
       can also prevent earlier retry quota charges from being refunded.
 
-      The caller reports the final operation outcome through `[[http_budget_finish]]` after validation. Individual sends
-      do not settle this budget, so keep it alive until the outcome is known.
+      The recorded outcome defaults to success. Use `[[http_budget_set_outcome]]` to record logical failure, including
+      during cleanup after an error. Sends and preparations leave this value unchanged. `[[http_budget_destroy]]`
+      settles quota using the recorded outcome.
     cleanup_with: http_budget_destroy
 
   http_headers:
@@ -201,8 +202,8 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-03"]
     description: |
-      Creates a budget for one logical HTTP operation using the session's retry settings. The caller owns its final
-      outcome and reports it through `[[http_budget_finish]]`.
+      Creates a budget for one logical HTTP operation using the session's retry settings. Its recorded outcome defaults
+      to success and can be changed through `[[http_budget_set_outcome]]`. Quota is settled on destruction.
 
       The retry limits, backoff settings and quota-policy settings are copied once. Session replacement and use with
       requests from another session do not change them. The session is only used during creation, so the budget can
@@ -241,7 +242,7 @@ functions:
       `HTTP_RETRY_STOP_REASON_RETRY_LIMIT` or `HTTP_RETRY_STOP_REASON_HOST_QUOTA`. Refusal is not a C API error. Neither
       outcome sends a request or changes the supplied response.
 
-      The response is borrowed only for this call. An invalid hint or a finished budget returns `ERROR_INPUT_INVALID`.
+      The response is borrowed only for this call. An invalid hint returns `ERROR_INPUT_INVALID`.
     role: method
     belongs_to: http_budget
     parameters:
@@ -278,8 +279,7 @@ functions:
 
       On admission, consumes one correction and returns `ERROR_NONE` with `*stop_reason` set to
       `HTTP_RETRY_STOP_REASON_NONE`. On refusal, returns `ERROR_NONE` with `*stop_reason` set to
-      `HTTP_RETRY_STOP_REASON_CORRECTION_LIMIT`. Refusal is not a C API error. Neither outcome sends a request. A
-      finished budget returns `ERROR_INPUT_INVALID`.
+      `HTTP_RETRY_STOP_REASON_CORRECTION_LIMIT`. Refusal is not a C API error. Neither outcome sends a request.
     role: method
     belongs_to: http_budget
     parameters:
@@ -298,6 +298,33 @@ functions:
           `[[error_info_destroy]]`.
     return_type: ERROR
 
+  http_budget_get_retries_used:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-29"]
+    description: |
+      Reads the total retries admitted for this operation, including explicit preparation and internal HTTP retries. An
+      admitted retry counts even if the next attempt is never made. Excludes the first attempt, corrections and refused
+      retries.
+
+      The count starts at zero and is not reset by another send or by recording an outcome.
+    role: getter
+    belongs_to: http_budget
+    parameters:
+      budget:
+        type: http_budget
+        description: The budget.
+      count:
+        type: u64
+        indirection: 1
+        kind: OUT
+        description: Receives the number of admitted retries.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
   http_budget_get_throttled_retries:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-14"]
@@ -305,7 +332,7 @@ functions:
       Reads the number of throttled retries admitted for this operation, including explicit preparation and internal
       HTTP retries. An admitted retry counts even if the next attempt is never made.
 
-      The count starts at zero and is not reset by another send or by finishing the budget. Refused retries and
+      The count starts at zero and is not reset by another send or by recording an outcome. Refused retries and
       corrections are not counted.
     role: getter
     belongs_to: http_budget
@@ -325,25 +352,45 @@ functions:
           `[[error_info_destroy]]`.
     return_type: ERROR
 
-  http_budget_finish:
+  http_budget_get_outcome:
     lifecycle:
-      - ["unstable", "v2.1.0", "2026-12-04"]
+      - ["unstable", "v2.1.0", "2026-12-29"]
     description: |
-      Reports the logical operation's final outcome after caller-side validation. Success refunds host retry quota
-      according to the quota policy, while failure leaves the charges unrefunded. This does not reset retry accounting.
-
-      Call only after every send and preparation using the budget has returned. The first call fixes the outcome. Later
-      calls are no-ops even if `success` differs.
-
-      Finishing does not destroy the budget or detach its requests. A finished budget cannot be attached to a request,
-      prepared or used for another send. Those calls return `ERROR_INPUT_INVALID`. Destroy it with
-      `[[http_budget_destroy]]` after releasing all attachments.
-    role: method
+      Reads the outcome that `[[http_budget_destroy]]` will use. Defaults to true until changed with
+      `[[http_budget_set_outcome]]`.
+    role: getter
     belongs_to: http_budget
     parameters:
       budget:
         type: http_budget
-        description: The budget whose operation has finished.
+        description: The budget.
+      success:
+        type: bool
+        indirection: 1
+        kind: OUT
+        description: Receives the recorded outcome.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_budget_set_outcome:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-04"]
+    description: |
+      Records whether the logical operation succeeded, replacing the previous value. Defaults to true.
+      `[[http_budget_destroy]]` settles quota using the last recorded outcome.
+
+      Call only after every send and preparation using the budget has returned. Recording an outcome leaves the budget
+      available for further use without resetting retry accounting. The value persists until replaced.
+    role: setter
+    belongs_to: http_budget
+    parameters:
+      budget:
+        type: http_budget
+        description: The budget.
       success:
         type: bool
         description: Whether the logical operation succeeded, as determined by the caller rather than the HTTP status
@@ -359,12 +406,13 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-03"]
     description: |
-      Destroys the budget, releasing its resources. All requests must have cleared or replaced their attachment to this
-      budget, or been destroyed, before this call.
+      Settles the recorded outcome and destroys the budget. Success refunds host retry quota according to the quota
+      policy, while failure leaves the charges unrefunded. The recorded outcome defaults to success.
 
-      Destroying an unfinished budget leaves its retry quota charges unrefunded.
+      All requests must have cleared or replaced their attachment to this budget, or been destroyed, before this call.
+      If the budget is in use, returns `ERROR_INPUT_INVALID` without changing the handle.
 
-      Null-safe: passing a null pointer or null handle is a no-op. The handle is set to null on return.
+      Null-safe: passing a null pointer or null handle is a no-op. On destruction, the handle is set to null.
     role: destructor
     belongs_to: http_budget
     parameters:
