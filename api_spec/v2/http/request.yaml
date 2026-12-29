@@ -339,8 +339,9 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-24"]
     description: |
-      Reads whether this request permits automatic redirect following. When false, return the redirect response without
-      following it. This is request-local and must not be inferred from previously configured client state.
+      Reads whether this request permits automatic redirect following. When false, the provider must return the redirect
+      response without following it. This is request-local and must not be inferred from previously configured client
+      state.
     role: getter
     belongs_to: http_request
     parameters:
@@ -417,8 +418,7 @@ functions:
       - ["unstable", "v2.1.0", "2026-11-24"]
     description: |
       Sets the callback that receives body bytes while the delivery action is `HTTP_RESPONSE_ACTION_CONTINUE`. Without
-      this callback, body bytes are buffered instead. Either delivery callback can select buffering or stop delivery.
-      This callback can be set without a headers callback.
+      this callback, body bytes are buffered instead. This callback can be set without a headers callback.
     role: setter
     belongs_to: http_request
     parameters:
@@ -463,57 +463,33 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-11-17"]
     description: |
-      Sends an owned request and blocks until the response is complete, a callback stops delivery, or the send fails.
-      The call can be made from any thread, including outside a DuckDB callback. There is no external cancellation. When
-      all connections DuckDB allows are in use, the call first waits for one.
+      Sends an owned request synchronously from any thread, including outside a DuckDB callback. Blocks until
+      completion, delivery stop or failure, waiting for connection capacity when needed. There is no external
+      cancellation.
 
-      The provider uses the transport configuration captured by the request. Retries use the budget attached with
-      `[[http_request_set_budget]]`, or a fresh budget with this request's captured retry defaults if none is attached.
-      Creating a replacement session affects neither. Sending with a finished budget returns `ERROR_INPUT_INVALID`
-      without making an attempt.
+      Uses the request's captured configuration and attached `[[http_budget]]`, or a fresh budget with its captured
+      retry defaults. DuckDB manages admission and backoff, and never automatically retries POST or PATCH. Caller-driven
+      resends follow the budget's preparation rules. A finished budget returns `ERROR_INPUT_INVALID` without an attempt.
 
-      Before a caller-driven resend with an attached budget, use `[[http_budget_prepare_retry]]` or
-      `[[http_budget_prepare_correction]]` and send only if the call returns `ERROR_NONE` with stop reason
-      `HTTP_RETRY_STOP_REASON_NONE`. Preparation already accounts for the first attempt of that resend. Further retries
-      within the send consume the remaining shared budget.
+      Without an attached budget, DuckDB settles quota from the final result and retry decision. Request errors take
+      precedence over status, including after a delivery stop. A policy-requested retry makes the attempt unsuccessful
+      for quota settlement even if admission is refused. Callback errors and exceptions also count as failure. Attached
+      budgets are settled only by `[[http_budget_finish]]`.
 
-      DuckDB applies its default retry policy, which never retries a `POST` or `PATCH`. DuckDB owns admission and
-      backoff regardless of which HTTP provider sends each attempt.
+      Callback support depends on the provider and method. Callbacks run one at a time before return, excluding
+      informational responses and followed redirects. They must not modify, resend or destroy the active request, or
+      unwind across the C boundary. Stops follow `[[HTTP_RESPONSE_ACTION]]`. Callback errors and exceptions terminate
+      the send without another attempt.
 
-      Without an attached budget, DuckDB settles the quota when the send ends using the final HTTP result and retry
-      decision. A retry requested by the policy rejects the current attempt for quota settlement, even if the budget
-      refuses another attempt. After a delivery callback stop, settlement uses any request error before the HTTP status.
-      Callback errors and exceptions are unsuccessful outcomes. An attached budget is only settled by
-      `[[http_budget_finish]]`, not by this call.
+      `ERROR_NONE` returns an owned response for both completed HTTP responses, including HTTP error statuses, and
+      returned request failures. Check `[[http_response_get_request_error_type]]` before using the status or body.
+      Available fields are diagnostic on request failure, as described by `[[http_response]]`.
 
-      Callback support depends on the HTTP provider and request method. Callbacks for this send run one at a time,
-      before the call returns. They receive neither informational responses nor redirects that DuckDB follows. They must
-      not modify, resend or destroy the active request, or unwind across the C boundary. Callback errors and exceptions
-      terminate the send without another attempt.
+      Stops use the same result and error rules. Refused retry admission returns the last result, with the reason from
+      `[[http_response_get_retry_stop_reason]]`. Invalid input, access failure, callback errors and thrown exceptions
+      return a C API error with no response, regardless of the exception's error code.
 
-      A completed HTTP response returns `ERROR_NONE` with a response, even for HTTP error statuses such as `404` or
-      `500`. A returned request or transport failure also returns `ERROR_NONE` with a response containing the request
-      error type and message, accessible through `[[http_response_get_request_error_type]]` and
-      `[[http_response_get_request_error_message]]`. Available status, headers and partial buffered body are preserved
-      as diagnostics, not as a completed response. A request error takes precedence even over a status such as `200`.
-      Field availability can differ by transport.
-
-      A response or content callback stop follows the same result and error rules, without further callbacks or
-      attempts. It does not guarantee success, a complete body or `HTTP_REQUEST_ERROR_TYPE_NONE`. If retry admission
-      refuses another attempt, the last result is returned under the same rules.
-      `[[http_response_get_retry_stop_reason]]` reports only this send's HTTP-local retry termination, not caller-side
-      corrections or outer-loop termination.
-
-      Invalid input, access failure, callback errors and terminal exceptions return a C API error with no response.
-      Actual thrown exceptions follow that path even when their error code is a network code. Error-looking or
-      serialized diagnostic text in a returned request error is not interpreted as a thrown exception.
-      `ERROR_CONFIGURATION_PERMISSION`, for example, reports that the configuration does not allow access to the URL.
-
-      Request errors use `[[HTTP_REQUEST_ERROR_TYPE]]`, separate from C API `ERROR` codes. The type is authoritative
-      even when the diagnostic message is empty.
-
-      The request can be sent again after this call returns. Each `ERROR_NONE` return supplies a separate owned response
-      that the caller must destroy with `[[http_response_destroy]]`, including a request-error result.
+      The request can be sent again after return. Destroy each returned response with `[[http_response_destroy]]`.
     parameters:
       request:
         type: http_request

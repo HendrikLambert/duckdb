@@ -97,8 +97,7 @@ functions:
 
       The buffer may be empty after streaming, a delivery stop or a request error. A content callback can switch to
       buffering through `[[HTTP_RESPONSE_ACTION]]`, but previously streamed bytes are not recovered. Retained bytes need
-      not be a complete body and are diagnostic only on a request-error result. Already delivered bytes are not rolled
-      back.
+      not be a complete body and are diagnostic only on a request-error result.
     role: getter
     belongs_to: http_response
     parameters:
@@ -132,9 +131,8 @@ functions:
       or a complete body. A returned request or transport failure has a non-NONE type even if status, headers or partial
       buffered body are available. Those fields are diagnostic only and do not override the error.
 
-      The type is authoritative even when `[[http_response_get_request_error_message]]` returns an empty message. A
-      contained request error is not a failure of this getter. On success, the getter returns `ERROR_NONE` for every
-      request error type. Its `err` slot reports only failures to execute the getter itself.
+      The type is authoritative even when `[[http_response_get_request_error_message]]` returns an empty message.
+      Returns `ERROR_NONE` even when the response contains a request error.
     role: getter
     belongs_to: http_response
     parameters:
@@ -164,10 +162,8 @@ functions:
       When the request error type is `HTTP_REQUEST_ERROR_TYPE_NONE`, sets `*message` to NULL and `*message_length` to
       zero. A request failure supplies a non-NULL pointer even when its message is empty, with length zero in that case.
       Use `[[http_response_get_request_error_type]]`, not message contents, to determine whether a request failed.
-      Diagnostic text is not parsed or interpreted as an exception.
 
-      On success, this getter returns `ERROR_NONE` whether or not a request error is present. Its `err` slot reports
-      only failures to execute the getter itself.
+      Returns `ERROR_NONE` even when the response contains a request error.
     role: getter
     belongs_to: http_response
     parameters:
@@ -300,8 +296,8 @@ functions:
       - ["unstable", "v2.1.0", "2026-12-24"]
     description: |
       Records a returned request or transport failure on a mutable provider response. Copies the diagnostic message
-      without interpreting it as an exception. Preserves available status, headers and retained body as diagnostics. The
-      error type must not be `HTTP_REQUEST_ERROR_TYPE_NONE`, even when the message is empty.
+      verbatim and preserves available status, headers and retained body as diagnostics. The error type must not be
+      `HTTP_REQUEST_ERROR_TYPE_NONE`, even when the message is empty.
 
       May be called before or after headers delivery, including after a delivery stop. A stop never suppresses an
       independent failure. Do not report cancellation caused solely by honoring a stop. This function does not invoke
@@ -333,9 +329,9 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-24"]
     description: |
-      Publishes the response's initial status and headers to DuckDB's delivery machinery. Call once after filling them
-      and before any body delivery, including for an empty body. This does not establish transfer completion.
-      Informational responses, proxy handshakes and followed redirects are not published.
+      Publishes the response's initial status and headers. Call once after filling them and before any body delivery,
+      including for an empty body. This does not establish transfer completion. Informational responses, proxy
+      handshakes and followed redirects are not published.
 
       DuckDB invokes the consumer's headers callback when one is registered. On success, `continue_receiving` reports
       whether to continue receiving the body. False means stop without further delivery calls, not that the request

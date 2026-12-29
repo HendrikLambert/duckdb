@@ -11,29 +11,25 @@ enums:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-29"]
     description: |
-      Client admission and reuse policy, fixed at registration. Separate from network keep-alive settings. Reuse is
-      permitted, not guaranteed.
+      Client admission and reuse policy, fixed at registration and independent of keep-alive. Reuse is not guaranteed.
     values:
       HTTP_TRANSPORT_REUSE_POLICY_CLIENT_FREE:
         value: 0
         description: |
-          Requests do not use a client wrapper or consume transport-manager capacity. DuckDB does not invoke the
-          create-client callback, and send receives NULL client state. Sends may run concurrently.
+          No client creation or capacity admission. Send receives NULL client state and may run concurrently.
       HTTP_TRANSPORT_REUSE_POLICY_EPHEMERAL:
         value: 1
         description: |
-          Requests use bounded client admission. Clients are destroyed after the request rather than retained for later
-          requests. This is the default for a new provider definition.
+          Bounded admission, with clients destroyed after each request. The default policy.
       HTTP_TRANSPORT_REUSE_POLICY_SESSION_LOCAL:
         value: 2
         description: |
-          Requests use bounded client admission. Compatible clients may be reused only within their creating session,
-          including requests that retain that session after its public handle is destroyed.
+          Bounded admission and compatible client reuse within the creating session, including requests retaining it
+          after handle destruction.
       HTTP_TRANSPORT_REUSE_POLICY_SHARED:
         value: 3
         description: |
-          Requests use bounded client admission. Compatible clients may be reused across sessions using the same
-          registered provider in one database instance.
+          Bounded admission and compatible client reuse across sessions of the same registered provider and instance.
 
 #-----------------------------------------------------------------------------------------------------------------------
 # Handles
@@ -41,17 +37,14 @@ enums:
 handles:
   http_provider:
     description: |
-      An owned provider definition. Configure it, register it with `[[http_provider_register]]`, then destroy the
-      definition with `[[http_provider_destroy]]`. Registration makes the definition immutable and retains the provider
-      until database destruction.
+      An owned definition. Configure it, register it with `[[http_provider_register]]`, then destroy it with
+      `[[http_provider_destroy]]`. Registration freezes it, later setters return `ERROR_INPUT_INVALID`.
 
-      The provider performs one synchronous attempt, including permitted redirects. DuckDB owns sessions, access checks,
-      admission, pooling, retries, budgets, buffering and consumer callbacks.
+      DuckDB owns access checks, admission, pooling, retries and response delivery. Callbacks may run concurrently, but
+      sends on one client never overlap. Clients may move between threads and receive different settings.
 
-      Callbacks may run concurrently. Sends on one client wrapper never overlap, but it may move between threads and
-      receive different settings. Shared user data and settings must support concurrent use. NULL client state alone
-      does not serialize sends or select CLIENT_FREE. Callback arguments are borrowed until return unless stated
-      otherwise. Opaque equality callbacks are unused. No callback may unwind across the C boundary.
+      Callback arguments are borrowed until return unless stated otherwise. Shared state must support concurrent use.
+      Opaque equality callbacks are unused. No callback may unwind across the C boundary.
     cleanup_with: http_provider_destroy
 
 #-----------------------------------------------------------------------------------------------------------------------
@@ -60,16 +53,13 @@ handles:
 callbacks:
   http_provider_initialize_callback:
     description: |
-      Captures base settings and header defaults at session creation, without secret lookup. Applying a secret does not
-      invoke this callback again. The config exposes effective caller settings, or global settings for database-only
-      operations. The file system carries the caller's access restrictions.
+      Captures base settings and header defaults at session creation. No secret lookup, and applying a secret does not
+      rerun initialization. Config and file-system access reflect the caller's scope, or global scope without a
+      connection.
 
-      Capture resources needed for sends and secret application in `settings`. Do not modify caller settings or retain
-      the context or borrowed config/file-system handles. Fill `headers`, initially containing DuckDB's defaults such as
-      User-Agent, with configured defaults. Secret overrides are applied separately.
-
-      Returned settings remain alive through all dependent sessions, requests and derived settings. On failure, DuckDB
-      destroys returned settings and discards header changes. Leave settings empty if no private state is needed.
+      Retain needed resources in `settings`, not borrowed handles. Fill `headers`, initially containing DuckDB's
+      defaults. Settings survive all dependents. Failure destroys returned state and discards header changes. Empty
+      state is allowed.
     parameters:
       user_data:
         type: void
@@ -99,22 +89,14 @@ callbacks:
 
   http_provider_apply_secret_callback:
     description: |
-      Applies a selected secret over the original base settings and a copy of the original base headers, never over a
-      previous secret's result. Omitted values retain base defaults. `[[http_session_apply_secret]]` invokes this only
-      for non-NULL secrets. NULL restores the base directly.
+      Applies the supplied secret over the original base settings and headers, retaining defaults for omitted values.
+      NULL secrets bypass this callback. Do not reread configuration, look up secrets, mutate the base or retain secret
+      pointers. Copy needed values. Explicit Authorization overrides bearer-token defaults. Keep proxy credentials in
+      transport state, not origin headers.
 
-      Selection and renewal belong to the caller. Read supplied HTTP-related values through the secret APIs, without
-      rereading configuration or looking up secrets. Prepare headers before consumer authentication. Explicit
-      Authorization wins over a bearer-token default, and proxy credentials remain transport state rather than origin
-      headers.
-
-      Do not mutate the base or retain pointers into the secret. Return independent derived state, or leave `settings`
-      empty to reuse the base. Derived state may reference the base, which remains alive through derived destruction,
-      but must not claim ownership of it. Copy secret values needed later.
-
-      DuckDB retains derived state through its last dependent session or request. Failure destroys returned state and
-      discards header changes without affecting existing sessions. Calls may run concurrently against the same base,
-      including while earlier derived state is in use.
+      Return owned derived state, or leave `settings` empty to reuse the base. Derived state may borrow, but not own,
+      the base. It survives dependent sessions and requests. Failure destroys returned state and discards header changes
+      without changing existing sessions. Calls may overlap against the same base.
     parameters:
       user_data:
         type: void
@@ -147,14 +129,10 @@ callbacks:
 
   http_provider_create_client_callback:
     description: |
-      Creates a wrapper for an origin: scheme, host and effective port, without path, query or user information.
-      Redirects do not change its assigned origin. Reuse follows the provider's policy, CLIENT_FREE skips this callback.
+      Creates a client for an origin (scheme, host and effective port), unchanged by redirects. CLIENT_FREE skips this
+      callback. Settings arrive per send, copy or independently retain storage needed beyond that send.
 
-      Settings arrive with each send and may differ between sends. Native transport creation may be deferred until then.
-      Copy or independently retain settings-backed storage kept beyond a send.
-
-      DuckDB destroys returned client state after its last send, or immediately on creation failure. Leave it empty if
-      no client state is needed.
+      DuckDB destroys client state after its last send or on creation failure. Empty state is allowed.
     parameters:
       user_data:
         type: void
@@ -181,42 +159,27 @@ callbacks:
         description: A live error slot. Set its code and optional text to fail client creation. Do not destroy it.
     return_type: void
 
-  # FIXME: Agree whether POST becomes GET on 301/302. The current curl and httplib providers differ.
   http_provider_send_callback:
     description: |
-      Performs one synchronous attempt without retries or backoff. Use captured settings and request controls,
-      rebuilding incompatible native transport state before use. Do not reread configuration or secrets. Report
-      unsupported methods, bodies or controls as terminal errors.
+      Performs one synchronous attempt using captured settings and request controls, without retries or backoff. Do not
+      reread configuration or secrets. Honor `[[http_request_get_require_server_certificate_verification]]`, including
+      with reused clients and redirects. Rebuild incompatible transport state. Unsupported methods, bodies or controls
+      fail terminally.
 
-      Honor `[[http_request_get_require_server_certificate_verification]]` regardless of captured settings, including
-      with reused clients and redirects. If the requirement cannot be enforced, report a terminal error.
+      Follow redirects only when `[[http_request_get_follow_redirects]]` permits them. Drop origin credentials for the
+      rest of the chain after crossing origins, even if redirected back.
 
-      Follow redirects only when `[[http_request_get_follow_redirects]]` permits them. A 307 or 308 preserves the method
-      and body. PUT and PATCH also preserve their method and body on 301 and 302. A 303 becomes a bodyless GET, except
-      that HEAD remains HEAD, and drops headers describing the discarded body. A hop to another origin drops origin
-      credentials for the remaining redirect chain, even if a later hop returns to the original origin.
+      Preserve the request's effective headers, including repeated and empty fields. Do not regenerate authentication,
+      modify, send or destroy the borrowed request, or invoke consumer callbacks directly.
 
-      The request is borrowed and read-only. Its headers include defaults and consumer changes. Preserve repeated and
-      empty field lines without regenerating origin authentication. Do not modify, send or destroy the view, retain
-      borrowed request data or invoke consumer callbacks directly.
+      The response starts empty, with status zero and no error. Publish only the returned response through
+      `[[http_response_headers_ready]]`, then deliver body chunks through `[[http_response_write]]`. Empty responses
+      still publish headers, trailers do not publish them again. Stop on delivery refusal or error, suppressing only
+      transport cancellation caused by honoring the stop.
 
-      The response starts with status zero, empty headers/body and no request error. Set status with
-      `[[http_response_set_status]]` and headers through `[[http_response_get_headers]]`. Publish only the returned
-      response, excluding informational responses, proxy handshakes and followed redirects. Call
-      `[[http_response_headers_ready]]` once when initial headers are complete, even for an empty body. Deliver chunks
-      through `[[http_response_write]]`. Append trailers without another headers-ready notification.
-
-      Stop the transfer and further delivery on `continue_receiving` false or a delivery error. Suppress only transport
-      cancellation caused by honoring the stop, not independent failures. DuckDB retains consumer callback errors
-      without requiring a copy in `err`.
-
-      Report transfer failures with `[[http_response_set_request_error]]`, preserving available status, headers and
-      partial body. Failure before complete headers needs no headers-ready call. Use `err` for terminal failures, which
-      override the response and prevent retries. HTTP error statuses alone are not transfer failures.
-
-      Returning ends the attempt. Without an error or delivery stop, headers must have been published and the transfer
-      completed. Response operations must finish on the callback's thread before return. Leave the wrapper reusable
-      after every outcome, discarding damaged native state for recreation on a later send.
+      Report transfer failures through `[[http_response_set_request_error]]`, terminal failures through `err`. Terminal
+      failures prevent retries. HTTP error statuses alone are not transfer failures. Return after completion, stop or
+      failure, with all response operations finished on this thread and the client safe to reuse.
     parameters:
       user_data:
         type: void
@@ -252,8 +215,7 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-24"]
     description: |
-      Creates a provider definition for the factory's instance, with EPHEMERAL reuse policy. Registration requires a
-      name, initialization, apply-secret and send callbacks. Client creation is optional.
+      Creates a definition for the factory's instance, with EPHEMERAL reuse policy.
     role: constructor
     belongs_to: http_provider
     parameters:
@@ -276,8 +238,7 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-24"]
     description: |
-      Sets the provider's nonempty diagnostic name. The name is copied and replaces any previous name. Provider names do
-      not select or route requests. Returns `ERROR_INPUT_INVALID` after registration.
+      Copies a nonempty diagnostic name, replacing the previous name.
     parameters:
       provider:
         type: http_provider
@@ -324,8 +285,7 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-29"]
     description: |
-      Sets the reuse policy before registration. Returns `ERROR_INPUT_INVALID` for an unknown policy or after
-      registration, leaving it unchanged. To change policy for new sessions, register a replacement provider.
+      Sets the reuse policy. An unknown policy returns `ERROR_INPUT_INVALID`, leaving it unchanged.
     role: setter
     belongs_to: http_provider
     parameters:
@@ -346,11 +306,9 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-24"]
     description: |
-      Sets user data passed to every callback. Success consumes and clears the supplied opaque, destroying previous
-      data. Failure leaves ownership with the caller. Returns `ERROR_INPUT_INVALID` after registration.
-
-      Registered user data survives until database destruction and is released after all settings and clients. Without
-      registration, destroying the definition releases it.
+      Sets callback user data. Success consumes and clears the opaque, destroying previous data. Failure preserves
+      caller ownership. Registered data survives until database destruction, after all settings and clients. Otherwise,
+      destroying the definition releases it.
     parameters:
       provider:
         type: http_provider
@@ -370,7 +328,7 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-24"]
     description: |
-      Sets the required initialization callback. NULL clears it. Returns `ERROR_INPUT_INVALID` after registration.
+      Sets the required initialization callback. NULL clears it.
     parameters:
       provider:
         type: http_provider
@@ -389,7 +347,7 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-29"]
     description: |
-      Sets the required secret-application callback. NULL clears it. Returns `ERROR_INPUT_INVALID` after registration.
+      Sets the required secret-application callback. NULL clears it.
     parameters:
       provider:
         type: http_provider
@@ -408,9 +366,8 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-24"]
     description: |
-      Sets the optional client creation callback. Without it, send receives NULL client state, but the configured reuse
-      policy still determines admission. CLIENT_FREE skips client creation even when this callback is set. Passing NULL
-      clears the callback. Returns `ERROR_INPUT_INVALID` after registration.
+      Sets the optional client-creation callback, skipped for CLIENT_FREE. NULL clears it, send then receives NULL
+      client state without changing admission policy or serializing sends.
     parameters:
       provider:
         type: http_provider
@@ -429,8 +386,7 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-24"]
     description: |
-      Sets the required send callback. Passing NULL clears it before registration. Returns `ERROR_INPUT_INVALID` after
-      registration.
+      Sets the required send callback. NULL clears it.
     parameters:
       provider:
         type: http_provider
@@ -449,16 +405,13 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-24"]
     description: |
-      Installs the provider on its factory's instance, during extension loading or later. Requires a name,
-      initialization, apply-secret and send callbacks. Registration is not transactional.
+      Registers on the factory's instance, independently of database transactions. Requires a name, initialization,
+      apply-secret and send callbacks. Failure leaves the active provider and definition unchanged. Success prevents
+      re-registration.
 
-      New base sessions use the replacement. Existing sessions and requests retain their provider, settings and policy.
-      Retired providers' idle clients are discarded, and no clients belonging to them may return to the pool. Transfers
-      are neither canceled nor awaited, though idle destruction may delay return. All registrations survive until
-      database destruction.
-
-      Failure leaves the active provider and definition unchanged. Success freezes the definition and prevents
-      re-registration. The caller still owns the definition and must destroy it, without unregistering the provider.
+      Only new base sessions use the replacement. Retired providers' idle clients are discarded and none of their
+      clients may return to the pool. Transfers are neither canceled nor awaited, though idle destruction may delay
+      return. Registrations survive until database destruction. The caller still owns the definition.
     role: method
     belongs_to: http_provider
     parameters:
@@ -476,9 +429,8 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-12-24"]
     description: |
-      Destroys a provider definition and sets its handle to NULL. Does not unregister an installed provider, change its
-      policy or cancel its sends. The caller must synchronize destruction against all other access to this handle and
-      destroy it before its database instance is destroyed. Passing a null pointer or null handle is a no-op.
+      Destroys the definition and clears its handle without unregistering the provider or canceling sends. A NULL
+      pointer or handle is a no-op. Synchronize against all handle access and destroy it before its database instance.
     role: destructor
     belongs_to: http_provider
     parameters:

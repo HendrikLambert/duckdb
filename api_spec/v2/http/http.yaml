@@ -20,8 +20,7 @@ enums:
     values:
       HTTP_METHOD_INVALID:
         value: 0
-        description: Not a method. The zero value, so that an uninitialized variable does not name a method; creating a
-          request with it is an error.
+        description: Invalid sentinel, rejected by `[[http_request_create]]`.
       HTTP_METHOD_GET:
         value: 1
         description: A `GET` request.
@@ -50,8 +49,7 @@ enums:
     description: |
       Why a requested retry or correction was refused. `[[http_response_get_retry_stop_reason]]` reports refusals within
       one send. `[[http_budget_prepare_retry]]` and `[[http_budget_prepare_correction]]` report their admission result
-      directly. Preparation results are independent of a send's stop reason and of the HTTP status, request error and
-      response completeness.
+      directly. Each preparation returns its own stop reason.
     values:
       HTTP_RETRY_STOP_REASON_NONE:
         value: 0
@@ -122,8 +120,8 @@ handles:
       The first send needs no preparation. Before each caller-driven resend, call `[[http_budget_prepare_retry]]` or
       `[[http_budget_prepare_correction]]` after the previous send returns. Proceed only if the call returns
       `ERROR_NONE` with stop reason `HTTP_RETRY_STOP_REASON_NONE`, then send the original or replacement request with
-      the same budget, without preparing again. The caller must ensure the resend is safe. Internal HTTP retries use
-      this budget automatically.
+      the same budget, without preparing again. The caller must ensure the resend is safe. Preparation accounts for the
+      resend's first attempt, and internal HTTP retries consume the remaining budget.
 
       An allowed preparation counts as a retry or correction even if the next send never happens. A refused preparation
       can also prevent earlier retry quota charges from being refunded.
@@ -309,9 +307,6 @@ functions:
 
       The count starts at zero and is not reset by another send or by finishing the budget. Refused retries and
       corrections are not counted.
-
-      Callers can use a nonzero count to reduce concurrency after throttling, even when the operation succeeds. A zero
-      count does not rule out a throttling response for which no retry was admitted.
     role: getter
     belongs_to: http_budget
     parameters:
@@ -338,7 +333,7 @@ functions:
       according to the quota policy, while failure leaves the charges unrefunded. This does not reset retry accounting.
 
       Call only after every send and preparation using the budget has returned. The first call fixes the outcome. Later
-      calls are no-ops even if `success` differs. Quota is never refunded twice.
+      calls are no-ops even if `success` differs.
 
       Finishing does not destroy the budget or detach its requests. A finished budget cannot be attached to a request,
       prepared or used for another send. Those calls return `ERROR_INPUT_INVALID`. Destroy it with
@@ -367,7 +362,7 @@ functions:
       Destroys the budget, releasing its resources. All requests must have cleared or replaced their attachment to this
       budget, or been destroyed, before this call.
 
-      Destroying an unfinished budget leaves its retry quota charges unrefunded. Destruction does not report success.
+      Destroying an unfinished budget leaves its retry quota charges unrefunded.
 
       Null-safe: passing a null pointer or null handle is a no-op. The handle is set to null on return.
     role: destructor

@@ -109,12 +109,11 @@ functions:
       invoking the provider's apply-secret callback. The result inherits the input session's redirect policy and
       certificate verification requirement, including when the secret is NULL.
 
-      Supply resolved secret values. This call does not select, reload, renew or store them. The provider prepares HTTP
-      settings and headers before returning. Use credentials only for appropriate destinations. URL access checks still
-      apply when sending.
+      Supply resolved secret values. This call does not select, reload, renew or store them. Use credentials only for
+      appropriate destinations. URL access checks still apply when sending.
 
-      Inputs are borrowed only during this call, no context is needed. The result can outlive the input session, base
-      handle and secret, but not the database instance. Failure leaves the output NULL and existing state unchanged.
+      Inputs are borrowed only during this call. The result can outlive the input session, base handle and secret, but
+      not the database instance. Failure leaves the output NULL and existing state unchanged.
 
       Does not admit attempts, reset budgets or invalidate connections. To continue an operation after refresh, create
       requests from the new session, attach the same budget and obtain correction admission before resending.
@@ -150,8 +149,8 @@ functions:
       and changes no configuration. Later attempts, including those of existing requests, use the new invalidation
       state.
 
-      Keep the originating session or a derived one alive through validation. Requests do not expose this operation, and
-      an unrelated base session may have captured a different provider.
+      Keep the originating session or a derived one alive through validation, since another base session may have
+      captured a different provider.
     parameters:
       session:
         type: http_session

@@ -96,8 +96,8 @@ functions:
       - ["unstable", "v2.1.0", "2026-12-29"]
     description: |
       Reads the response body bytes observed by the transport for this attempt, including bytes discarded during
-      delivery. Excludes headers and intermediate responses. This is not the retained body size and does not establish
-      transfer completeness. A failure before any measurement is available leaves the count unknown, not zero.
+      delivery. Excludes headers and intermediate responses. This is not the retained body size. A failure before any
+      measurement is available leaves the count unknown, not zero.
     role: getter
     belongs_to: http_statistics
     parameters:
@@ -129,8 +129,7 @@ functions:
       delivered or retained. Excludes headers and intermediate responses. This replaces, rather than adds to, the count
       DuckDB derives from body delivery. When omitted, DuckDB uses the delivered byte count.
 
-      May be set after a transfer error or delivery stop. Returns `ERROR_INPUT_INVALID` on const statistics. This
-      measurement does not establish completeness or alter retained body bytes.
+      May be set after a transfer error or delivery stop. Returns `ERROR_INPUT_INVALID` on const statistics.
     role: setter
     belongs_to: http_statistics
     parameters:
@@ -155,8 +154,7 @@ functions:
       and retry backoff. The value must be finite and nonnegative. If unavailable, do not call this function. Absence is
       distinct from a measured zero.
 
-      May be set after a transfer error or delivery stop. Returns `ERROR_INPUT_INVALID` on const statistics. This
-      measurement does not establish completeness or success.
+      May be set after a transfer error or delivery stop. Returns `ERROR_INPUT_INVALID` on const statistics.
     role: setter
     belongs_to: http_statistics
     parameters:
