@@ -4,17 +4,12 @@ module: http
 # engine does: with the configured settings and secrets, through the registered HTTP provider, and with DuckDB's
 # connection management, retries and request logging.
 #
-# FIXME: DECIDE: extensions given only a callback context need a non-HTTP-specific way to retain access to the caller's
-# configuration for background session creation. Retaining a session alone does not pick up changed settings or secrets.
-#
 # FIXME: DECIDE: a file system that maps its own paths onto HTTP URLs (s3://bucket/key) needs the file access settings
 # to be checked against the path the user gave, not against the URL of the request. Letting the caller name that
 # path would let it choose what is checked. How the path reaches DuckDB is open. One option is a second way to
 # create a session, from the file system operation whose path DuckDB already checked, but checks that depend on how
 # a session was created may be error prone. This needs the file system provider API. Until then the URL is what is
 # checked.
-#
-# FIXME: Define how callers invalidate suspect connections, including when no retry can be admitted.
 
 #-----------------------------------------------------------------------------------------------------------------------
 # Enums
@@ -90,14 +85,29 @@ enums:
 handles:
   http_session:
     description: |
-      An owned opaque handle to an HTTP session, created with `[[http_session_create_from_context]]` or
-      `[[http_session_create_from_connection]]` and destroyed with `[[http_session_destroy]]`.
+      An owned opaque handle to captured HTTP configuration. Creation captures the registered provider, base settings,
+      header defaults and core retry defaults from the caller's scope. `[[http_session_apply_secret]]` returns a new
+      session derived from this original base and selected secret values, without modifying its input or rereading
+      settings.
 
-      A session is the configuration that requests are sent with: the HTTP settings and the secrets that apply to the
-      path it was created for. It is not a connection. Connections are managed by DuckDB, and which connection a request
-      uses, or whether two requests share one, is not something a caller can observe or rely on.
+      Each session's effective configuration stays fixed. Applying another secret replaces the previous secret's
+      contribution, falling back to the original defaults for omitted values. Derived sessions retain the base
+      independently of the original handle. Create a new base session to capture changed settings or a different
+      provider.
 
-      A session can be used from several threads at the same time.
+      `[[http_request_create]]` captures this state for every send and retry of the request. Requests and
+      `[[http_budget_create]]` retain what they need independently of the session and can outlive it. Replacing a
+      session does not change existing requests or budgets.
+
+      A session is not a connection, DuckDB manages admission and reuse. The captured provider's reuse policy stays
+      fixed, but registering a replacement provider retires the old provider's pooled clients. Creating a replacement
+      session does not itself invalidate pooled connections. Use `[[http_session_invalidate_connections]]` when a caller
+      detects a suspect connection.
+
+      Sessions support concurrent use. Synchronize destruction against access to the session handle. Destruction does
+      not wait for or cancel existing requests. Destroy the session and its requests before their database instance is
+      destroyed.
+    cleanup_with: http_session_destroy
 
   http_budget:
     description: |
@@ -123,23 +133,27 @@ handles:
 
   http_headers:
     description: |
-      A borrowed opaque handle to the headers of a request or response. It is valid for as long as the handle it was
-      borrowed from. The caller does not destroy it.
+      A borrowed opaque handle to HTTP headers. A handle supplied during provider initialization or secret application
+      is valid until that callback returns. A handle borrowed from a request or response is valid for as long as that
+      handle. The caller does not destroy it.
 
       Header field names are case-insensitive. Each occurrence is a separate field line with its own value.
 
   http_request:
     description: |
-      An owned opaque handle to an HTTP request, created with `[[http_request_create]]` and destroyed with
-      `[[http_request_destroy]]`.
+      An opaque handle to an HTTP request: a method, URL, headers and optional body.
 
-      A request is what is sent: a method, a URL, headers and, for `PUT`, `POST` and `PATCH`, a body. It is sent with
-      the configuration of the session it was created from.
+      An owned request is created with `[[http_request_create]]` and destroyed with `[[http_request_destroy]]`. Creation
+      captures the session's provider state and header defaults. The captured state remains fixed across sends and
+      retries. Create a new session and request to use refreshed configuration. The request retains its captured state
+      and can outlive its session, but must be destroyed before the database instance.
 
-      The request borrows its session and must be destroyed before the session.
+      A provider receives a borrowed read-only view, valid only during its send callback. It can represent native
+      requests as well as C API requests, including GET with a body. Mutating, sending or destroying this view returns
+      `ERROR_INPUT_INVALID` without affecting the active attempt.
 
-      A request must be used from one thread at a time. Its callbacks are optional and remain set across sends until
-      replaced or cleared. The caller owns their user data and must keep it valid while registered.
+      An owned request must be used from one thread at a time. Its callbacks are optional and remain set across sends
+      until replaced or cleared. The caller owns their user data and must keep it valid while registered.
 
   http_response:
     description: |
@@ -166,111 +180,6 @@ handles:
 #-----------------------------------------------------------------------------------------------------------------------
 functions:
   #---------------------------------------------------------------------------------------------------------------------
-  # Session
-  #---------------------------------------------------------------------------------------------------------------------
-  http_session_create_from_context:
-    lifecycle:
-      - ["unstable", "v2.1.0", "2026-11-17"]
-    description: |
-      Creates an HTTP session for a path.
-
-      The path is the scope the session is configured for, not the destination of its requests. The HTTP settings are
-      read from the context, together with the secrets whose scope matches the path: proxy settings, extra headers, a
-      bearer token, certificate verification. Every request names its own URL, which need not be the path. A session for
-      `s3://bucket/key`, for example, sends its requests to the `https://` endpoint of the bucket.
-
-      What the session resolved from the secrets, credentials included, is sent with every request made through it. Only
-      use a session for destinations that belong to the path it was created for.
-
-      The settings and secrets are read once, when the session is created. Changing them afterwards does not affect the
-      session: create a new session to pick up the change.
-
-      The context is only used while the session is created. The session can be used after the callback that provided
-      the context has returned, and from other threads.
-
-      Prefer one session for a unit of work, such as all requests for one file, over one session per request: DuckDB can
-      reuse more connections that way.
-
-      The caller owns the returned handle and must destroy it with `[[http_session_destroy]]`, before the instance the
-      context belongs to is destroyed.
-    parameters:
-      context:
-        type: context
-        description: The context to read the settings and secrets from.
-      scope_path:
-        type: char
-        indirection: 1
-        const: true
-        kind: IN
-        description: The path the session is configured for. Borrowed and copied.
-      scope_path_length:
-        type: idx
-        description: The length of `scope_path` in bytes.
-      session:
-        type: http_session
-        indirection: 1
-        kind: OUT
-        description: On success, receives the new session. Owned by the caller; destroy via `[[http_session_destroy]]`.
-      err:
-        type: error_info
-        indirection: 1
-        description: Optional. On failure, receives an opaque info handle the caller must destroy via
-          `[[error_info_destroy]]`.
-    return_type: ERROR
-
-  http_session_create_from_connection:
-    lifecycle:
-      - ["unstable", "v2.1.0", "2026-12-09"]
-    description: |
-      Creates an HTTP session from a connection, with the same scope and configuration semantics as
-      `[[http_session_create_from_context]]`.
-
-      Use `[[http_session_create_from_context]]` from callbacks on this connection.
-
-      The connection is only used during creation. The caller owns the returned handle and must destroy it with
-      `[[http_session_destroy]]` before the instance the connection belongs to is destroyed. The session can outlive the
-      connection.
-    parameters:
-      connection:
-        type: connection
-        description: The connection to read the settings and secrets from.
-      scope_path:
-        type: char
-        indirection: 1
-        const: true
-        kind: IN
-        description: The path the session is configured for. Borrowed and copied.
-      scope_path_length:
-        type: idx
-        description: The length of `scope_path` in bytes.
-      session:
-        type: http_session
-        indirection: 1
-        kind: OUT
-        description: On success, receives the new session. Owned by the caller, destroy via `[[http_session_destroy]]`.
-      err:
-        type: error_info
-        indirection: 1
-        description: Optional. On failure, receives an opaque info handle the caller must destroy via
-          `[[error_info_destroy]]`.
-    return_type: ERROR
-
-  http_session_destroy:
-    lifecycle:
-      - ["unstable", "v2.1.0", "2026-11-17"]
-    description: |
-      Destroys the session, releasing its resources.
-
-      Null-safe: passing a null pointer or null handle is a no-op. The handle is set to null on return to prevent
-      double-destruction. All requests created from the session must be destroyed first.
-    parameters:
-      session:
-        type: http_session
-        description: The session to destroy.
-        indirection: 1
-    return_type: ERROR
-
-  #---------------------------------------------------------------------------------------------------------------------
   # Budget
   #---------------------------------------------------------------------------------------------------------------------
   http_budget_create:
@@ -280,8 +189,9 @@ functions:
       Creates a budget for one logical HTTP operation using the session's retry settings. The caller owns its final
       outcome and reports it through `[[http_budget_finish]]`.
 
-      The retry limits, backoff settings and quota-policy settings are copied once and do not change when the budget is
-      used with another session. The session is only used during creation, so the budget can outlive it.
+      The retry limits, backoff settings and quota-policy settings are copied once. Session replacement and use with
+      requests from another session do not change them. The session is only used during creation, so the budget can
+      outlive it.
 
       The caller owns the returned handle and must destroy it with `[[http_budget_destroy]]`.
     parameters:

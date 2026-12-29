@@ -1,0 +1,158 @@
+module: http session
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Functions
+#-----------------------------------------------------------------------------------------------------------------------
+functions:
+  http_session_create_from_context:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-11-17"]
+    description: |
+      Creates a base HTTP session from the caller's configuration scope. It captures the currently registered HTTP
+      provider, its initialized private settings and header defaults. Core captures retry defaults separately. No secret
+      is selected, looked up or applied during creation.
+
+      The context is borrowed only during this call. The provider captures the values and resources it needs, without
+      retaining the context or its borrowed config and filesystem handles. The session can outlive the callback that
+      supplied the context.
+
+      Use `[[http_session_apply_secret]]` to derive a session from these captured defaults and selected secret values.
+      Derived sessions retain this base configuration. Create a new base session to pick up changed settings or a
+      different registered provider.
+
+      The caller owns the returned session and must destroy it with `[[http_session_destroy]]` before its database
+      instance is destroyed.
+    parameters:
+      context:
+        type: context
+        description: The caller's configuration and filesystem scope. Borrowed only during this call.
+      session:
+        type: http_session
+        indirection: 1
+        kind: OUT
+        description: On success, receives the owned base session. NULL on failure.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_session_create_from_connection:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-09"]
+    description: |
+      Creates a base HTTP session from a connection's configuration scope, with the same capture and ownership semantics
+      as `[[http_session_create_from_context]]`. No secret lookup is performed.
+
+      Use `[[http_session_create_from_context]]` from callbacks on this connection. The connection is used only during
+      creation, so the session can outlive it. Destroy the session before the connection's database instance is
+      destroyed.
+    parameters:
+      connection:
+        type: connection
+        description: The connection providing the configuration and filesystem scope. Borrowed only during this call.
+      session:
+        type: http_session
+        indirection: 1
+        kind: OUT
+        description: On success, receives the owned base session. NULL on failure.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_session_apply_secret:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-29"]
+    description: |
+      Creates a new session using the input session's original captured defaults and the supplied secret. The input can
+      be a base session or a session previously derived with this function. Its provider, base settings and retry
+      defaults remain the same, even if current settings or the registered provider have changed. Neither the input
+      session nor its requests are modified.
+
+      Applying a secret replaces the previous secret's contribution rather than layering over it. Applying B to a
+      session derived with A is equivalent to applying B directly to the original base. Values omitted by B fall back to
+      the captured defaults, and headers contributed only by A disappear. Passing NULL creates a session using only the
+      original base settings and header defaults, without invoking the provider's apply-secret callback.
+
+      The caller supplies resolved secret values, for example from a secret lookup or credential renewal. This call does
+      not select, reload, renew or store a secret. Reusing an old secret handle reuses its copied values. The provider
+      interprets the HTTP-related values and prepares private transport state and header defaults before this call
+      returns. The caller is responsible for using those credentials only for appropriate destinations. URL access
+      checks still apply when requests are sent.
+
+      No context is needed. The input session and secret are borrowed only during this call, and the result retains its
+      captured state independently of both. It can outlive the input session, the original base handle and the secret
+      handle. On failure, the output is NULL and existing sessions and requests remain unchanged.
+
+      Applying a secret neither admits another attempt nor resets a budget or invalidates connections. To continue a
+      logical operation after refresh, create requests from the returned session and attach the same `[[http_budget]]`,
+      using correction admission before resending. The caller owns the returned session and must destroy it before its
+      database instance is destroyed.
+    parameters:
+      session:
+        type: http_session
+        description: The base or derived session whose original captured configuration is retained. Borrowed only during
+          this call.
+      secret:
+        type: secret
+        description: The selected secret's resolved values, or NULL to restore base defaults. Borrowed read-only during
+          this call, ownership stays with the caller.
+      out_session:
+        type: http_session
+        indirection: 1
+        kind: OUT
+        description: On success, receives a distinct owned session. NULL on failure.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_session_invalidate_connections:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-28"]
+    description: |
+      Invalidates reusable connections associated with the session's captured provider. This can affect other sessions
+      using that provider. Idle affected connections are discarded, and affected connections already in use cannot
+      return to the pool after their current attempts finish. Running transfers are not canceled.
+
+      Use this when the caller detects a suspect connection from an otherwise completed HTTP response. Invalidation is
+      independent of retry admission, consumes no budget and can be requested even when another attempt will not be
+      made. It changes neither session configuration nor request snapshots. Later attempts, including those of
+      already-created requests, acquire connections under the new invalidation state.
+
+      Keep the originating session or one derived from it alive through response validation if it may require
+      invalidation. Requests can outlive their session for sending, but do not themselves provide this operation. An
+      unrelated base session may have captured a different provider.
+    parameters:
+      session:
+        type: http_session
+        description: The session whose captured provider's reusable connections are invalidated.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_session_destroy:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-11-17"]
+    description: |
+      Destroys the session and sets its handle to NULL. Derived sessions, requests and budgets retain what they need
+      independently and remain usable. Destroying a session does not cancel requests or replace explicit connection
+      invalidation.
+
+      Null-safe: passing a null pointer or null handle is a no-op. The caller must synchronize destruction against all
+      access to the session.
+    parameters:
+      session:
+        type: http_session
+        indirection: 1
+        description: The session to destroy.
+    return_type: ERROR

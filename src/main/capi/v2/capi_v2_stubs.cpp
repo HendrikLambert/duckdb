@@ -6,3 +6,173 @@
 #endif
 
 #include "duckdb/main/capi_v2/capi_v2_internal.hpp"
+
+DUCKDB_V2_ERROR duckdb_v2_http_budget_create(duckdb_v2_http_session_handle session,
+                                             duckdb_v2_http_budget_handle *budget, duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_budget_prepare_retry(duckdb_v2_http_budget_handle budget,
+                                                    duckdb_v2_http_response_handle response,
+                                                    DUCKDB_V2_HTTP_RETRY_HINT hint,
+                                                    DUCKDB_V2_HTTP_RETRY_STOP_REASON *stop_reason,
+                                                    duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_budget_prepare_correction(duckdb_v2_http_budget_handle budget,
+                                                         DUCKDB_V2_HTTP_RETRY_STOP_REASON *stop_reason,
+                                                         duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_budget_get_throttled_retries(duckdb_v2_http_budget_handle budget, uint64_t *count,
+                                                            duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_budget_finish(duckdb_v2_http_budget_handle budget, bool success,
+                                             duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_budget_destroy(duckdb_v2_http_budget_handle *budget) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_provider_create(duckdb_v2_factory_handle factory,
+                                               duckdb_v2_http_provider_handle *provider,
+                                               duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_provider_set_name(duckdb_v2_http_provider_handle provider, const char *name,
+                                                 idx_t name_length, duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_provider_get_reuse_policy(duckdb_v2_http_provider_handle provider,
+                                                         DUCKDB_V2_HTTP_TRANSPORT_REUSE_POLICY *policy,
+                                                         duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_provider_set_reuse_policy(duckdb_v2_http_provider_handle provider,
+                                                         DUCKDB_V2_HTTP_TRANSPORT_REUSE_POLICY policy,
+                                                         duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_provider_set_user_data(duckdb_v2_http_provider_handle provider, duckdb_v2_opaque *data,
+                                                      duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_provider_set_initialize_callback(duckdb_v2_http_provider_handle provider,
+                                                                duckdb_v2_http_provider_initialize_callback_fn callback,
+                                                                duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR
+duckdb_v2_http_provider_set_apply_secret_callback(duckdb_v2_http_provider_handle provider,
+                                                  duckdb_v2_http_provider_apply_secret_callback_fn callback,
+                                                  duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR
+duckdb_v2_http_provider_set_create_client_callback(duckdb_v2_http_provider_handle provider,
+                                                   duckdb_v2_http_provider_create_client_callback_fn callback,
+                                                   duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_provider_set_send_callback(duckdb_v2_http_provider_handle provider,
+                                                          duckdb_v2_http_provider_send_callback_fn callback,
+                                                          duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_provider_register(duckdb_v2_http_provider_handle provider,
+                                                 duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_provider_destroy(duckdb_v2_http_provider_handle *provider) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_request_set_budget(duckdb_v2_http_request_handle request,
+                                                  duckdb_v2_http_budget_handle budget,
+                                                  duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_session_apply_secret(duckdb_v2_http_session_handle session,
+                                                    duckdb_v2_secret_handle secret,
+                                                    duckdb_v2_http_session_handle *out_session,
+                                                    duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_session_invalidate_connections(duckdb_v2_http_session_handle session,
+                                                              duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_request_get_method(duckdb_v2_http_request_handle request, DUCKDB_V2_HTTP_METHOD *method,
+                                                  duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_request_get_url(duckdb_v2_http_request_handle request, const char **url,
+                                               idx_t *url_length, duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_request_get_body(duckdb_v2_http_request_handle request, const void **data, idx_t *size,
+                                                duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_request_get_follow_redirects(duckdb_v2_http_request_handle request,
+                                                            bool *follow_redirects, duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_request_set_follow_redirects(duckdb_v2_http_request_handle request,
+                                                            bool follow_redirects, duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_response_set_status(duckdb_v2_http_response_handle response, uint32_t status,
+                                                   duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_response_set_request_error(duckdb_v2_http_response_handle response,
+                                                          DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE type, const char *message,
+                                                          idx_t message_length, duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_response_headers_ready(duckdb_v2_http_response_handle response, bool *continue_receiving,
+                                                      duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_response_write(duckdb_v2_http_response_handle response, const void *data, idx_t size,
+                                              bool *continue_receiving, duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_response_set_received_bytes(duckdb_v2_http_response_handle response,
+                                                           uint64_t received_bytes, duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_response_set_time_to_first_byte(duckdb_v2_http_response_handle response, double seconds,
+                                                               duckdb_v2_error_info_handle *err) {
+	return DUCKDB_V2_ERROR_API; // Not yet implemented
+}

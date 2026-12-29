@@ -99,10 +99,16 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-11-17"]
     description: |
-      Creates a request for a URL.
+      Creates a request for a URL and captures the session's configuration. The request retains this snapshot for all
+      sends and internal retries, independently of session replacement or destruction. Creating a request does not
+      consume retry budget.
 
-      The request starts out with the method and the URL only. Add headers through `[[http_request_get_headers]]` and,
-      for `PUT`, `POST` and `PATCH`, a body with `[[http_request_set_body]]`.
+      The initial headers copy the defaults prepared during session creation. Method-dependent defaults are added before
+      this call returns. These headers are available through `[[http_request_get_headers]]` before sending, so the
+      caller can inspect, modify or authenticate the request against its captured configuration. Add a body for `PUT`,
+      `POST` or `PATCH` with `[[http_request_set_body]]`.
+
+      To use refreshed configuration, create a request from the replacement session.
 
       The URL is the destination, and must be a complete `http://` or `https://` URL. A URL without a path is sent to
       `/`. Whether the URL may be accessed at all is checked when the request is sent, not during create.
@@ -111,7 +117,7 @@ functions:
     parameters:
       session:
         type: http_session
-        description: The session whose configuration the request is sent with.
+        description: The session whose configuration is captured. Borrowed only during this call.
       method:
         type: HTTP_METHOD
         description: The method of the request.
@@ -143,9 +149,9 @@ functions:
       Attaches a budget to the request. Passing NULL clears the attachment. Only call this while the request is not
       being sent.
 
-      New requests have no attached budget. Without one, each send uses a fresh budget with the configured retry limits
-      and settles its outcome automatically. An attachment remains set across sends, and neither attaching nor sending
-      resets the shared budget.
+      New requests have no attached budget. Without one, each send uses a fresh budget with the retry defaults captured
+      at request creation and settles its outcome automatically. An attachment remains set across sends, and neither
+      attaching nor sending resets the shared budget.
 
       Attach the budget before the logical operation's first send. Earlier sends without it used separate budgets and
       cannot be included retroactively.
@@ -178,8 +184,12 @@ functions:
       `[[http_headers_set]]` to replace a name's values, `[[http_headers_append]]` to add another field line, or
       `[[http_headers_remove_all]]` to remove all field lines for a name.
 
-      If the request supplies a header, all its values are used instead of the session defaults for that name. Defaults
-      for other names still apply.
+      An owned request starts with a copy of its session's configured headers and generated defaults. Setting a name
+      replaces its captured values, appending adds a field line and removing a name removes its captured default too.
+      Removed defaults are not reapplied from the session when sending. Changes to these headers affect only this
+      request, not the session or other requests.
+
+      A provider view exposes the effective headers for its attempt and is read-only.
     role: getter
     belongs_to: http_request
     parameters:
@@ -289,9 +299,10 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-11-17"]
     description: |
-      Destroys the request, releasing its resources.
+      Destroys an owned request, releasing its resources. Returns `ERROR_INPUT_INVALID` for a borrowed provider view,
+      leaving the handle and active attempt unchanged.
 
-      Null-safe: passing a null pointer or null handle is a no-op. The handle is set to null on return to prevent
+      Null-safe: passing a null pointer or null handle is a no-op. On success, the handle is set to null to prevent
       double-destruction. The body, being borrowed, is not freed. Responses already received for the request are
       unaffected.
     parameters:
@@ -308,13 +319,14 @@ functions:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-11-17"]
     description: |
-      Sends the request and blocks until the response is complete, a callback stops delivery, or the send fails. The
-      call can be made from any thread, including outside a DuckDB callback. There is no external cancellation. When all
-      connections DuckDB allows are in use, the call first waits for one.
+      Sends an owned request and blocks until the response is complete, a callback stops delivery, or the send fails.
+      The call can be made from any thread, including outside a DuckDB callback. There is no external cancellation. When
+      all connections DuckDB allows are in use, the call first waits for one.
 
-      The session timeout applies. Retries use the budget attached with `[[http_request_set_budget]]`, or a fresh budget
-      with the configured retry limits for this send if none is attached. Sending with a finished budget returns
-      `ERROR_INPUT_INVALID` without making an attempt.
+      The provider uses the transport configuration captured by the request. Retries use the budget attached with
+      `[[http_request_set_budget]]`, or a fresh budget with this request's captured retry defaults if none is attached.
+      Creating a replacement session affects neither. Sending with a finished budget returns `ERROR_INPUT_INVALID`
+      without making an attempt.
 
       Before a caller-driven resend with an attached budget, use `[[http_budget_prepare_retry]]` or
       `[[http_budget_prepare_correction]]` and send only if the call returns `ERROR_NONE` with stop reason

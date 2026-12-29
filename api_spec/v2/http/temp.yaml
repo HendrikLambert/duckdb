@@ -1,0 +1,337 @@
+module: http provider additions
+
+# Staged shared API additions, to be moved into the request and response modules.
+# Integration: provider initialization and secret application prepare header defaults before consumer request construction.
+# Provider logging with retained query attribution and filesystem path canonicalization remain separate general API work.
+
+functions:
+  #---------------------------------------------------------------------------------------------------------------------
+  # Request data
+  #---------------------------------------------------------------------------------------------------------------------
+  http_request_get_method:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: Reads the request method. Works on owned requests and borrowed provider views.
+    role: getter
+    belongs_to: http_request
+    parameters:
+      request:
+        type: http_request
+        description: The request.
+      method:
+        type: HTTP_METHOD
+        indirection: 1
+        kind: OUT
+        description: Receives the method.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_request_get_url:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Borrows the complete request URL. On a provider view this is the URL for this attempt, before any redirects. The
+      bytes remain valid for the lifetime of the request handle and are not guaranteed to be null-terminated.
+    role: getter
+    belongs_to: http_request
+    parameters:
+      request:
+        type: http_request
+        description: The request.
+      url:
+        type: char
+        indirection: 2
+        const: true
+        kind: OUT_BORROW
+        description: Receives the borrowed URL.
+      url_length:
+        type: idx
+        indirection: 1
+        kind: OUT
+        description: Receives the length of the URL in bytes.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_request_get_body:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Borrows the request body without copying it. The bytes remain valid until the body changes or the request handle
+      is no longer valid. A provider borrow ends when its send callback returns.
+
+      With no body, `data` is NULL and `size` is zero. An empty body has a non-NULL data pointer and size zero. PUT,
+      POST and PATCH imply an empty body when none was explicitly set. Provider views can also represent native requests
+      with a body on another method, including GET. A non-NULL pointer indicates a body to send, regardless of its size
+      or method.
+    role: getter
+    belongs_to: http_request
+    parameters:
+      request:
+        type: http_request
+        description: The request.
+      data:
+        type: void
+        indirection: 2
+        const: true
+        kind: OUT_BORROW
+        description: Receives borrowed body bytes, or NULL when no body is present.
+      size:
+        type: idx
+        indirection: 1
+        kind: OUT
+        description: Receives the number of body bytes.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  #---------------------------------------------------------------------------------------------------------------------
+  # Request controls
+  #---------------------------------------------------------------------------------------------------------------------
+  # FIXME: Carry native requests' requirement to verify certificates regardless of provider defaults.
+  http_request_get_follow_redirects:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Reads whether this request permits automatic redirect following. When false, return the redirect response without
+      following it. This is request-local and must not be inferred from previously configured client state.
+    role: getter
+    belongs_to: http_request
+    parameters:
+      request:
+        type: http_request
+        description: The request.
+      follow_redirects:
+        type: bool
+        indirection: 1
+        kind: OUT
+        description: Receives whether redirects may be followed.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_request_set_follow_redirects:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Sets whether this request permits automatic redirect following. New requests permit it. The choice persists across
+      sends. Only call this on an owned request while it is not being sent. Returns `ERROR_INPUT_INVALID` for a borrowed
+      provider view or an active request.
+    role: setter
+    belongs_to: http_request
+    parameters:
+      request:
+        type: http_request
+        description: The owned request.
+      follow_redirects:
+        type: bool
+        description: Whether the provider may follow redirects.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  #---------------------------------------------------------------------------------------------------------------------
+  # Response metadata and delivery
+  #---------------------------------------------------------------------------------------------------------------------
+  http_response_set_status:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Sets the available numeric status on a mutable provider response. Zero means unavailable. Does not notify the
+      consumer or establish that the headers or transfer are complete. Set available status even if receiving the rest
+      of the headers fails.
+
+      Returns `ERROR_INPUT_INVALID` on a const response or after its initial headers have been published.
+    role: setter
+    belongs_to: http_response
+    parameters:
+      response:
+        type: http_response
+        description: The borrowed mutable provider response.
+      status:
+        type: u32
+        description: The HTTP status code, or zero when unavailable.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_response_set_request_error:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Records a returned request or transport failure on a mutable provider response. Copies the diagnostic message
+      without interpreting it as an exception. Preserves available status, headers and retained body as diagnostics. The
+      error type must not be `HTTP_REQUEST_ERROR_TYPE_NONE`, even when the message is empty.
+
+      May be called before or after headers delivery, including after a delivery stop. A stop never suppresses an
+      independent failure. Do not report cancellation caused solely by honoring a stop. This function does not invoke
+      consumer callbacks. Returns `ERROR_INPUT_INVALID` on a const response.
+    parameters:
+      response:
+        type: http_response
+        description: The borrowed mutable provider response.
+      type:
+        type: HTTP_REQUEST_ERROR_TYPE
+        description: The non-NONE request error category.
+      message:
+        type: char
+        indirection: 1
+        const: true
+        kind: IN
+        description: The diagnostic message. Borrowed and copied. May be NULL only when its length is zero.
+      message_length:
+        type: idx
+        description: The length of the diagnostic message in bytes.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_response_headers_ready:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Publishes the response's initial status and headers to DuckDB's delivery machinery. Call once after filling them
+      and before any body delivery, including for an empty body. This does not establish transfer completion.
+      Informational responses, proxy handshakes and followed redirects are not published.
+
+      DuckDB invokes the consumer's headers callback when one is registered. On success, `continue_receiving` reports
+      whether to continue receiving the body. False means stop without further delivery calls, not that the request
+      succeeded. Buffering choices remain internal to DuckDB.
+
+      A consumer callback failure returns a C API error and is retained by DuckDB as a terminal failure of the send. On
+      any error, `continue_receiving` is false. Stop the transfer. Metadata and request errors already reported are not
+      cleared. Returns `ERROR_INPUT_INVALID` for a const response, unavailable status or a second headers-ready
+      notification.
+    parameters:
+      response:
+        type: http_response
+        description: The borrowed mutable provider response.
+      continue_receiving:
+        type: bool
+        indirection: 1
+        kind: OUT
+        description: Receives true to continue or false to stop. False on failure.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_response_write:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Delivers response body bytes in order after `[[http_response_headers_ready]]`. DuckDB streams, buffers or discards
+      them according to its consumer delivery state. Bytes are borrowed only for this call. Buffering copies them.
+      Previously delivered chunks are not recovered when a consumer switches to buffering.
+
+      On success, `continue_receiving` reports whether to receive more. False means stop without further delivery calls.
+      An empty chunk does not invoke a consumer callback. If delivery was already stopped, no bytes are consumed and the
+      result is false. After a consumer callback failure, later delivery calls cannot resume callbacks or clear the
+      failure.
+
+      On any error, `continue_receiving` is false and the provider must stop. Consumer callback failures are retained by
+      DuckDB as terminal failures of the send. Returns `ERROR_INPUT_INVALID` for a const response or a call before
+      headers-ready. This function does not mark transfer completion.
+    parameters:
+      response:
+        type: http_response
+        description: The borrowed mutable provider response.
+      data:
+        type: void
+        indirection: 1
+        const: true
+        kind: IN
+        description: The body bytes. Borrowed only for this call. May be NULL only when size is zero.
+      size:
+        type: idx
+        description: The number of bytes to deliver.
+      continue_receiving:
+        type: bool
+        indirection: 1
+        kind: OUT
+        description: Receives true to continue or false to stop. False on failure.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  #---------------------------------------------------------------------------------------------------------------------
+  # Optional transport measurements
+  #---------------------------------------------------------------------------------------------------------------------
+  http_response_set_received_bytes:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Reports the total body bytes received for this attempt's returned response, including bytes discarded rather than
+      delivered or retained. Excludes headers and intermediate responses. This replaces, rather than adds to, the count
+      DuckDB derives from body delivery. When omitted, DuckDB uses the delivered byte count.
+
+      May be set after a transfer error or delivery stop. Returns `ERROR_INPUT_INVALID` on a const response. This
+      measurement does not establish completeness or alter retained body bytes.
+    role: setter
+    belongs_to: http_response
+    parameters:
+      response:
+        type: http_response
+        description: The borrowed mutable provider response.
+      received_bytes:
+        type: u64
+        description: The total received body bytes for this response.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_response_set_time_to_first_byte:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Reports the transport's measured time to the first response byte in seconds, excluding DuckDB's admission waits
+      and retry backoff. The value must be finite and nonnegative. If unavailable, do not call this function. Absence is
+      distinct from a measured zero.
+
+      May be set after a transfer error or delivery stop. Returns `ERROR_INPUT_INVALID` on a const response. This
+      measurement does not establish completeness or success.
+    role: setter
+    belongs_to: http_response
+    parameters:
+      response:
+        type: http_response
+        description: The borrowed mutable provider response.
+      seconds:
+        type: f64
+        description: The measured time to first response byte in seconds.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
