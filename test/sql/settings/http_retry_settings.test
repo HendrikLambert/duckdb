@@ -1,0 +1,141 @@
+# name: test/sql/settings/http_retry_settings.test
+# description: HTTP retry settings work without loading httpfs
+# group: [settings]
+
+require skip_reload
+
+statement ok
+SET autoload_known_extensions = false
+
+statement ok
+SET autoinstall_known_extensions = false
+
+query I
+SELECT count(*) FROM duckdb_extensions() WHERE extension_name = 'httpfs' AND loaded
+----
+0
+
+query TT
+SELECT name, input_type FROM duckdb_settings()
+WHERE name IN ('http_retries', 'http_retry_wait_ms', 'http_retry_backoff')
+ORDER BY name
+----
+http_retries	UBIGINT
+http_retry_backoff	FLOAT
+http_retry_wait_ms	UBIGINT
+
+query III
+SELECT current_setting('http_retries') = 3, current_setting('http_retry_wait_ms') = 100,
+       current_setting('http_retry_backoff') = 4
+----
+true	true	true
+
+# Plain SET is local. A local override wins over subsequent global changes.
+foreach setting http_retries http_retry_wait_ms http_retry_backoff
+
+statement ok
+SET VARIABLE original_http_setting = current_setting('{setting}')
+
+statement ok
+SET {setting} = 2
+
+statement ok
+SET GLOBAL {setting} = 5
+
+query I
+SELECT current_setting('{setting}')
+----
+2
+
+query I other
+SELECT current_setting('{setting}')
+----
+5
+
+statement ok
+RESET {setting}
+
+query I
+SELECT current_setting('{setting}')
+----
+5
+
+statement ok
+SET SESSION {setting} = 7
+
+statement ok
+SET {setting} = DEFAULT
+
+query I
+SELECT current_setting('{setting}')
+----
+5
+
+statement ok
+RESET GLOBAL {setting}
+
+query I
+SELECT current_setting('{setting}') = getvariable('original_http_setting')
+----
+true
+
+statement ok
+SET GLOBAL {setting} = 9
+
+statement ok
+SET GLOBAL {setting} = DEFAULT
+
+query I
+SELECT current_setting('{setting}') = getvariable('original_http_setting')
+----
+true
+
+# NULL is stored as-is, with parameter initialization responsible for rejecting it.
+statement ok
+SET {setting} = NULL
+
+query I
+SELECT current_setting('{setting}') IS NULL
+----
+true
+
+statement ok
+RESET SESSION {setting}
+
+statement ok
+SET GLOBAL {setting} = NULL
+
+query I other
+SELECT current_setting('{setting}') IS NULL
+----
+true
+
+statement ok
+RESET GLOBAL {setting}
+
+endloop
+
+foreach setting http_retries http_retry_wait_ms
+
+statement error
+SET {setting} = -1
+----
+<REGEX>:.*out of range.*UINT64.*
+
+endloop
+
+statement ok
+SET http_retry_backoff = 1.5
+
+query II
+SELECT typeof(current_setting('http_retry_backoff')) = 'FLOAT', current_setting('http_retry_backoff') = 1.5
+----
+true	true
+
+statement ok
+RESET http_retry_backoff
+
+query I
+SELECT count(*) FROM duckdb_extensions() WHERE extension_name = 'httpfs' AND loaded
+----
+0

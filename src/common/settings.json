@@ -1439,6 +1439,26 @@
         "index": 116
     },
     {
+        "name": "http_retries",
+        "section": "http",
+        "description": "HTTP retries on I/O error",
+        "type": "UBIGINT",
+        "default_scope": "local",
+        "default_value": "3",
+        "struct": "HTTPRetriesSetting",
+        "index": 183
+    },
+    {
+        "name": "http_retry_backoff",
+        "section": "http",
+        "description": "Backoff factor for exponentially increasing retry wait time",
+        "type": "FLOAT",
+        "default_scope": "local",
+        "default_value": "4",
+        "struct": "HTTPRetryBackoffSetting",
+        "index": 184
+    },
+    {
         "name": "http_retry_quota_throttled",
         "section": "http",
         "description": "Whether the per-host retry quota can refuse the retry of a throttled request (HTTP 429 or 503). When false, a throttled retry is still charged to the quota but is not refused when the quota is empty.",
@@ -1457,6 +1477,16 @@
         "default_value": "0",
         "struct": "HTTPRetryThrottledWaitMsSetting",
         "index": 118
+    },
+    {
+        "name": "http_retry_wait_ms",
+        "section": "http",
+        "description": "Time between retries",
+        "type": "UBIGINT",
+        "default_scope": "local",
+        "default_value": "100",
+        "struct": "HTTPRetryWaitMsSetting",
+        "index": 185
     },
     {
         "name": "ieee_floating_point_ops",

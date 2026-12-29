@@ -88,6 +88,10 @@ private:
 		return BigIntValue::Get(value);
 	}
 	template <class T>
+	static typename std::enable_if<std::is_same<T, float>::value, T>::type FromValue(const Value &value) {
+		return FloatValue::Get(value);
+	}
+	template <class T>
 	static typename std::enable_if<std::is_same<T, double>::value, T>::type FromValue(const Value &value) {
 		return DoubleValue::Get(value);
 	}
@@ -131,6 +135,10 @@ private:
 	template <class T>
 	static typename std::enable_if<std::is_same<T, int64_t>::value, T>::type FromDefault(const char *default_value) {
 		return StringUtil::ToSigned(default_value);
+	}
+	template <class T>
+	static typename std::enable_if<std::is_same<T, float>::value, T>::type FromDefault(const char *default_value) {
+		return static_cast<float>(StringUtil::ToDouble(default_value));
 	}
 	template <class T>
 	static typename std::enable_if<std::is_same<T, double>::value, T>::type FromDefault(const char *default_value) {
@@ -180,6 +188,9 @@ private:
 	static Value ToSettingValue(int64_t value) {
 		return Value::BIGINT(value);
 	}
+	static Value ToSettingValue(float value) {
+		return Value::FLOAT(value);
+	}
 	static Value ToSettingValue(double value) {
 		return Value::DOUBLE(value);
 	}
@@ -215,6 +226,9 @@ private:
 	}
 	static LogicalType SettingLogicalType(const int64_t *) {
 		return LogicalType::BIGINT;
+	}
+	static LogicalType SettingLogicalType(const float *) {
+		return LogicalType::FLOAT;
 	}
 	static LogicalType SettingLogicalType(const double *) {
 		return LogicalType::DOUBLE;

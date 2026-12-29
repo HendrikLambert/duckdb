@@ -673,6 +673,11 @@ void HTTPParams::Initialize(Context &context) {
 	// a session's own value wins over the database's
 	retry_quota_throttled = Settings::Get<HTTPRetryQuotaThrottledSetting>(context);
 	retry_throttled_wait_ms = Settings::Get<HTTPRetryThrottledWaitMsSetting>(context);
+
+	// Explicit NULL values must fail when read, not fall back to defaults.
+	context.TryGetCurrentSetting(HTTPRetriesSetting::Name, retries);
+	context.TryGetCurrentSetting(HTTPRetryWaitMsSetting::Name, retry_wait_ms);
+	context.TryGetCurrentSetting(HTTPRetryBackoffSetting::Name, retry_backoff);
 }
 
 unique_ptr<HTTPParams> HTTPUtil::InitializeParameters(DatabaseInstance &db, const string &url) {

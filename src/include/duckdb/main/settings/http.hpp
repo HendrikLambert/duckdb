@@ -82,6 +82,30 @@ struct HTTPProxyUsernameSetting {
 	static constexpr idx_t SettingIndex = 116;
 };
 
+struct HTTPRetriesSetting {
+	using RETURN_TYPE = idx_t;
+	static constexpr const char *Name = "http_retries";
+	static constexpr const char *Description = "HTTP retries on I/O error";
+	static constexpr const char *InputType = "UBIGINT";
+	static constexpr bool IsDebug = false;
+	static constexpr bool IsDeprecated = false;
+	static constexpr const char *DefaultValue = "3";
+	static constexpr SettingScopeTarget Scope = SettingScopeTarget::LOCAL_DEFAULT;
+	static constexpr idx_t SettingIndex = 183;
+};
+
+struct HTTPRetryBackoffSetting {
+	using RETURN_TYPE = float;
+	static constexpr const char *Name = "http_retry_backoff";
+	static constexpr const char *Description = "Backoff factor for exponentially increasing retry wait time";
+	static constexpr const char *InputType = "FLOAT";
+	static constexpr bool IsDebug = false;
+	static constexpr bool IsDeprecated = false;
+	static constexpr const char *DefaultValue = "4";
+	static constexpr SettingScopeTarget Scope = SettingScopeTarget::LOCAL_DEFAULT;
+	static constexpr idx_t SettingIndex = 184;
+};
+
 struct HTTPRetryQuotaThrottledSetting {
 	using RETURN_TYPE = bool;
 	static constexpr const char *Name = "http_retry_quota_throttled";
@@ -108,6 +132,18 @@ struct HTTPRetryThrottledWaitMsSetting {
 	static constexpr const char *DefaultValue = "0";
 	static constexpr SettingScopeTarget Scope = SettingScopeTarget::LOCAL_DEFAULT;
 	static constexpr idx_t SettingIndex = 118;
+};
+
+struct HTTPRetryWaitMsSetting {
+	using RETURN_TYPE = idx_t;
+	static constexpr const char *Name = "http_retry_wait_ms";
+	static constexpr const char *Description = "Time between retries";
+	static constexpr const char *InputType = "UBIGINT";
+	static constexpr bool IsDebug = false;
+	static constexpr bool IsDeprecated = false;
+	static constexpr const char *DefaultValue = "100";
+	static constexpr SettingScopeTarget Scope = SettingScopeTarget::LOCAL_DEFAULT;
+	static constexpr idx_t SettingIndex = 185;
 };
 
 struct RedactHttpLogsSetting {

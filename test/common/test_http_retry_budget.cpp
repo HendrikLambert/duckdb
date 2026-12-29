@@ -1,6 +1,8 @@
 #include "catch.hpp"
 #include "test_exception_matcher.hpp"
 
+#include "duckdb/main/config.hpp"
+#include "duckdb/main/settings/http.hpp"
 #include "duckdb/main/http/http_retry_budget.hpp"
 #include "duckdb/main/http/http_util.hpp"
 #include "duckdb/common/string_util.hpp"
@@ -1728,32 +1730,87 @@ TEST_CASE("Throttled HTTP retries back off from http_retry_throttled_wait_ms", "
 #endif
 }
 
-TEST_CASE("HTTP params take the throttled retry settings of the session", "[http]") {
-	DuckDB db(nullptr);
-	auto params = [](Connection &con) {
-		// A provider that replaces the built-in one (httpfs) reads secrets while it initializes the parameters, which
-		// takes a transaction
-		con.BeginTransaction();
-		auto result = HTTPUtil::Get(*con.context->db).InitializeParameters(*con.context, "http://localhost/");
-		con.Commit();
-		return result;
+TEST_CASE("HTTP params take retry settings from client and database contexts", "[http]") {
+	DBConfig config;
+	config.options.load_extensions = false;
+	DuckDB db(nullptr, &config);
+	HTTPUtil http_util;
+	auto params = [&](Connection &con) {
+		// The core provider can initialize parameters on an idle connection, without a transaction.
+		return http_util.InitializeParameters(*con.context, "http://localhost/");
 	};
 	Connection con(db);
 	auto defaults = params(con);
+	CHECK(defaults->retries == 3);
+	CHECK(defaults->retry_wait_ms == 100);
+	CHECK(defaults->retry_backoff == 4);
+	CHECK(Settings::Get<HTTPRetryBackoffSetting>(*db.instance) == 4);
 	REQUIRE(defaults->retry_quota_throttled);
 	REQUIRE(defaults->retry_throttled_wait_ms == 0);
+	REQUIRE_NO_FAIL(con.Query("SET http_retries = 2; SET http_retry_wait_ms = 25; SET http_retry_backoff = 1.5"));
 	REQUIRE_NO_FAIL(con.Query("SET http_retry_quota_throttled = false"));
 	REQUIRE_NO_FAIL(con.Query("SET http_retry_throttled_wait_ms = 1000"));
 	auto session = params(con);
+	CHECK(session->retries == 2);
+	CHECK(session->retry_wait_ms == 25);
+	CHECK(session->retry_backoff == 1.5f);
+	CHECK(Settings::Get<HTTPRetryBackoffSetting>(*con.context) == 1.5f);
 	REQUIRE_FALSE(session->retry_quota_throttled);
 	REQUIRE(session->retry_throttled_wait_ms == 1000);
 	// A plain SET is the session's own: another connection keeps the defaults
 	Connection other(db);
 	auto other_params = params(other);
+	CHECK(other_params->retries == 3);
+	CHECK(other_params->retry_wait_ms == 100);
+	CHECK(other_params->retry_backoff == 4);
 	REQUIRE(other_params->retry_quota_throttled);
 	REQUIRE(other_params->retry_throttled_wait_ms == 0);
 	// A global value reaches every session that has none of its own
+	REQUIRE_NO_FAIL(other.Query("SET GLOBAL http_retries = 5; SET GLOBAL http_retry_wait_ms = 50; "
+	                            "SET GLOBAL http_retry_backoff = 2.5"));
 	REQUIRE_NO_FAIL(other.Query("SET GLOBAL http_retry_quota_throttled = false"));
+	auto database_params = http_util.InitializeParameters(*db.instance, "http://localhost/");
+	CHECK(database_params->retries == 5);
+	CHECK(database_params->retry_wait_ms == 50);
+	CHECK(database_params->retry_backoff == 2.5f);
+	CHECK_FALSE(database_params->retry_quota_throttled);
 	Connection third(db);
-	REQUIRE_FALSE(params(third)->retry_quota_throttled);
+	auto inherited = params(third);
+	CHECK(inherited->retries == database_params->retries);
+	CHECK(inherited->retry_wait_ms == database_params->retry_wait_ms);
+	CHECK(inherited->retry_backoff == database_params->retry_backoff);
+	REQUIRE_FALSE(inherited->retry_quota_throttled);
+	// Existing local overrides still win over the changed database settings.
+	auto still_local = params(con);
+	CHECK(still_local->retries == session->retries);
+	CHECK(still_local->retry_wait_ms == session->retry_wait_ms);
+	CHECK(still_local->retry_backoff == session->retry_backoff);
+
+	for (const auto setting : {"http_retries", "http_retry_wait_ms", "http_retry_backoff"}) {
+		CAPTURE(setting);
+		REQUIRE_NO_FAIL(con.Query(StringUtil::Format("SET %s = NULL", setting)));
+		REQUIRE_THROWS_WITH(params(con), Catch::Contains("value that is NULL"));
+		REQUIRE_NO_FAIL(con.Query(StringUtil::Format("RESET %s", setting)));
+		REQUIRE_NO_FAIL(other.Query(StringUtil::Format("SET GLOBAL %s = NULL", setting)));
+		REQUIRE_THROWS_WITH(params(con), Catch::Contains("value that is NULL"));
+		REQUIRE_THROWS_WITH(http_util.InitializeParameters(*db.instance, "http://localhost/"),
+		                    Catch::Contains("value that is NULL"));
+		REQUIRE_NO_FAIL(other.Query(StringUtil::Format("RESET GLOBAL %s", setting)));
+	}
+
+	DBConfig startup_config;
+	startup_config.options.load_extensions = false;
+	startup_config.SetOptionByName("http_retries", Value::UBIGINT(7));
+	startup_config.SetOptionByName("http_retry_wait_ms", Value::UBIGINT(75));
+	startup_config.SetOptionByName("http_retry_backoff", Value::FLOAT(1.25f));
+	DuckDB startup_db(nullptr, &startup_config);
+	auto startup_params = http_util.InitializeParameters(*startup_db.instance, "http://localhost/");
+	CHECK(startup_params->retries == 7);
+	CHECK(startup_params->retry_wait_ms == 75);
+	CHECK(startup_params->retry_backoff == 1.25f);
+	Connection startup_con(startup_db);
+	auto startup_client_params = params(startup_con);
+	CHECK(startup_client_params->retries == startup_params->retries);
+	CHECK(startup_client_params->retry_wait_ms == startup_params->retry_wait_ms);
+	CHECK(startup_client_params->retry_backoff == startup_params->retry_backoff);
 }

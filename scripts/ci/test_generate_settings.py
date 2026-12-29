@@ -81,6 +81,28 @@ class TestSettingGeneration(unittest.TestCase):
         self.assertEqual(umbrella.count('settings/http.hpp'), 1)
         self.assertEqual(generate_header_contents(settings), generate_header_contents(list(reversed(settings))))
 
+    def test_float_setting_retains_its_type_and_default(self):
+        setting = config.Setting(
+            name='float_generation_test',
+            description='A floating-point setting',
+            sql_type='FLOAT',
+            scope=None,
+            internal_setting='float_generation_test',
+            on_callbacks=[],
+            custom_implementation=False,
+            struct_name='',
+            aliases=[],
+            default_scope='local',
+            default_value='1.25',
+            conditional_defaults=None,
+            section='http',
+            index=0,
+        )
+        _, headers, _ = generate_header_contents([setting])
+        self.assertIn('using RETURN_TYPE = float;', headers['http.hpp'])
+        self.assertIn('InputType = "FLOAT"', headers['http.hpp'])
+        self.assertIn('DefaultValue = "1.25"', headers['http.hpp'])
+
     def test_invalid_section_is_rejected(self):
         with self.assertRaisesRegex(ValueError, 'Unknown setting section'):
             generate_header_contents([make_setting('bad_section', 0, 'unknown_section')])

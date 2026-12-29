@@ -1,0 +1,30 @@
+diff --git a/src/http/http_settings.cpp b/src/http/http_settings.cpp
+index 9c08962..10ad98b 100644
+--- a/src/http/http_settings.cpp
++++ b/src/http/http_settings.cpp
+@@ -132,12 +132,6 @@ static void SetHTTPConnectionCaching(ClientContext &context, SetScope scope, Val
+ void HTTPSettings::Register(DBConfig &config) {
+ 	config.AddExtensionOption("http_timeout", "HTTP timeout read/write/connection/retry (in seconds)",
+ 	                          LogicalType::UBIGINT, Value::UBIGINT(HTTPParams::DEFAULT_TIMEOUT_SECONDS));
+-	config.AddExtensionOption("http_retries", "HTTP retries on I/O error", LogicalType::UBIGINT,
+-	                          Value::UBIGINT(HTTPParams::DEFAULT_RETRIES));
+-	config.AddExtensionOption("http_retry_wait_ms", "Time between retries", LogicalType::UBIGINT,
+-	                          Value::UBIGINT(HTTPParams::DEFAULT_RETRY_WAIT_MS));
+-	config.AddExtensionOption("http_retry_backoff", "Backoff factor for exponentially increasing retry wait time",
+-	                          LogicalType::FLOAT, Value(HTTPParams::DEFAULT_RETRY_BACKOFF));
+ 	config.AddExtensionOption(
+ 	    "http_keep_alive",
+ 	    "Keep alive connections. Setting this to false can help when running into connection failures",
+diff --git a/src/http/httpfs.cpp b/src/http/httpfs.cpp
+index 38b8843..e5595d2 100644
+--- a/src/http/httpfs.cpp
++++ b/src/http/httpfs.cpp
+@@ -77,8 +77,5 @@ private:
+ 	void ReadSettings() {
+ 		context.TryGetCurrentSetting("http_timeout", result->timeout);
+-		context.TryGetCurrentSetting("http_retries", result->retries);
+-		context.TryGetCurrentSetting("http_retry_wait_ms", result->retry_wait_ms);
+-		context.TryGetCurrentSetting("http_retry_backoff", result->retry_backoff);
+ 		context.TryGetCurrentSetting("http_keep_alive", result->keep_alive);
+ 		context.TryGetCurrentSetting("enable_curl_server_cert_verification",
+ 		                             result->enable_curl_server_cert_verification);
