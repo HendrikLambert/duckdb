@@ -51,6 +51,41 @@ private:
 	std::variant<Mutable, ReadOnly> data;
 };
 
+struct CV2HTTPBudget {
+	explicit CV2HTTPBudget(const HTTPParams &params) : budget(params, HTTPRetryOutcomeOwner::COORDINATOR) {
+	}
+
+	HTTPRetryBudget budget;
+	// Recorded by the caller, settled only when the budget is destroyed.
+	bool success = true;
+	// Reentrant access only, callers must synchronize use across threads.
+	bool active = false;
+};
+
+class CV2HTTPBudgetUseGuard {
+public:
+	explicit CV2HTTPBudgetUseGuard(optional_ptr<CV2HTTPBudget> budget) : budget(budget) {
+		if (budget) {
+			if (budget->active) {
+				throw InvalidInputException("HTTP budget is in use");
+			}
+			budget->active = true;
+		}
+	}
+
+	~CV2HTTPBudgetUseGuard() noexcept {
+		if (budget) {
+			budget->active = false;
+		}
+	}
+
+	CV2HTTPBudgetUseGuard(const CV2HTTPBudgetUseGuard &) = delete;
+	CV2HTTPBudgetUseGuard &operator=(const CV2HTTPBudgetUseGuard &) = delete;
+
+private:
+	optional_ptr<CV2HTTPBudget> budget;
+};
+
 struct CV2HTTPRequestData {
 	CV2HTTPRequestData(HTTPTransportManager::Session &session, DUCKDB_V2_HTTP_METHOD method, std::string_view url)
 	    : session(session), method(method), url(url) {
@@ -66,6 +101,8 @@ struct CV2HTTPRequestData {
 	const_data_ptr_t body = nullptr;
 	idx_t body_size = 0;
 	bool automatic_retries = true;
+	// Borrowed until cleared, replaced or the request is destroyed.
+	optional_ptr<CV2HTTPBudget> budget;
 
 	duckdb_v2_http_on_headers_fn on_headers = nullptr;
 	void *headers_user_data = nullptr;
@@ -309,6 +346,9 @@ static unique_ptr<HTTPResponse> SendRequest(const CV2HTTPRequestData &self, Base
                                             DUCKDB_V2_ERROR &callback_error) {
 	request.error_policy = HTTPErrorPolicy::RETURN_ERRORS;
 	request.automatic_retries = self.automatic_retries;
+	if (auto budget = self.budget) {
+		request.retry_budget = budget->budget;
+	}
 	if (self.on_headers) {
 		request.response_headers_handler = [&](const HTTPResponse &response) {
 			CV2HTTPResponse view(response);
@@ -415,6 +455,14 @@ static auto Convert(HTTPTransportManager::Session *session) -> duckdb_v2_http_se
 	return reinterpret_cast<duckdb_v2_http_session_handle>(session);
 }
 
+static auto Convert(duckdb_v2_http_budget_handle budget) -> CV2HTTPBudget * {
+	return reinterpret_cast<CV2HTTPBudget *>(budget);
+}
+
+static auto Convert(CV2HTTPBudget *budget) -> duckdb_v2_http_budget_handle {
+	return reinterpret_cast<duckdb_v2_http_budget_handle>(budget);
+}
+
 static DUCKDB_V2_ERROR CreateHTTPSession(CV2Context &context, const char *scope_path, idx_t scope_path_length,
                                          duckdb_v2_http_session_handle *session, duckdb_v2_error_info_handle *err) {
 	DUCKDB_CHECK_STR_ARG(scope_path, scope_path_length);
@@ -461,6 +509,104 @@ DUCKDB_V2_ERROR duckdb_v2_http_session_destroy(duckdb_v2_http_session_handle *se
 	return DUCKDB_V2_ERROR_NONE;
 }
 
+DUCKDB_V2_ERROR duckdb_v2_http_budget_create(duckdb_v2_http_session_handle session,
+                                             duckdb_v2_http_budget_handle *budget, duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(budget);
+	*budget = nullptr;
+	DUCKDB_CHECK_ARG(session);
+	return WithErrorHandler(err, [&]() {
+		auto result = duckdb::make_uniq<CV2HTTPBudget>(Convert(session)->Parameters());
+		*budget = Convert(result.release());
+	});
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_budget_prepare_retry(duckdb_v2_http_budget_handle budget,
+                                                    duckdb_v2_http_response_handle response,
+                                                    DUCKDB_V2_HTTP_RETRY_HINT hint,
+                                                    DUCKDB_V2_HTTP_RETRY_STOP_REASON *stop_reason,
+                                                    duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(budget);
+	DUCKDB_CHECK_ARG(response);
+	DUCKDB_CHECK_ARG(stop_reason);
+	return WithErrorHandler(err, [&]() {
+		if (hint != DUCKDB_V2_HTTP_RETRY_HINT_DEFAULT && hint != DUCKDB_V2_HTTP_RETRY_HINT_THROTTLED) {
+			throw duckdb::InvalidInputException("Invalid HTTP retry hint");
+		}
+		if (!Convert(response)->IsOwned()) {
+			throw duckdb::InvalidInputException("HTTP retry preparation requires an owned response");
+		}
+		auto &self = *Convert(budget);
+		CV2HTTPBudgetUseGuard guard(self);
+		const auto decision =
+		    duckdb::HTTPUtil::ClassifyRetry(Convert(response)->Get(), hint == DUCKDB_V2_HTTP_RETRY_HINT_THROTTLED);
+		*stop_reason = Convert(self.budget.Prepare(decision));
+	});
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_budget_prepare_correction(duckdb_v2_http_budget_handle budget,
+                                                         DUCKDB_V2_HTTP_RETRY_STOP_REASON *stop_reason,
+                                                         duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(budget);
+	DUCKDB_CHECK_ARG(stop_reason);
+	return WithErrorHandler(err, [&]() {
+		auto &self = *Convert(budget);
+		CV2HTTPBudgetUseGuard guard(self);
+		*stop_reason = Convert(self.budget.Prepare(duckdb::HTTPRetryDecision::Correction()));
+	});
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_budget_get_retries_used(duckdb_v2_http_budget_handle budget, uint64_t *count,
+                                                       duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(budget);
+	DUCKDB_CHECK_ARG(count);
+	return WithErrorHandler(err, [&]() { *count = Convert(budget)->budget.RetriesUsed(); });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_budget_get_throttled_retries(duckdb_v2_http_budget_handle budget, uint64_t *count,
+                                                            duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(budget);
+	DUCKDB_CHECK_ARG(count);
+	return WithErrorHandler(err, [&]() { *count = Convert(budget)->budget.ThrottledRetries(); });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_budget_get_outcome(duckdb_v2_http_budget_handle budget, bool *success,
+                                                  duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(budget);
+	DUCKDB_CHECK_ARG(success);
+	return WithErrorHandler(err, [&]() { *success = Convert(budget)->success; });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_budget_set_outcome(duckdb_v2_http_budget_handle budget, bool success,
+                                                  duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(budget);
+	return WithErrorHandler(err, [&]() {
+		auto &self = *Convert(budget);
+		CV2HTTPBudgetUseGuard guard(self);
+		self.success = success;
+	});
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_budget_destroy(duckdb_v2_http_budget_handle *budget) {
+	if (!budget || !*budget) {
+		return DUCKDB_V2_ERROR_NONE;
+	}
+	auto &self = *Convert(*budget);
+	if (self.active) {
+		return DUCKDB_V2_ERROR_INPUT_INVALID;
+	}
+	const auto code = WithErrorHandler(nullptr, [&]() {
+		if (self.success) {
+			self.budget.ReportSuccess();
+		} else {
+			self.budget.ReportFailure();
+		}
+	});
+	// Release the budget even if settlement failed, without settling from a C++ destructor.
+	delete Convert(*budget);
+	*budget = nullptr;
+	return code;
+}
+
 DUCKDB_V2_ERROR duckdb_v2_http_request_create(duckdb_v2_http_session_handle session, DUCKDB_V2_HTTP_METHOD method,
                                               const char *url, idx_t url_length, duckdb_v2_http_request_handle *request,
                                               duckdb_v2_error_info_handle *err) {
@@ -483,6 +629,16 @@ DUCKDB_V2_ERROR duckdb_v2_http_request_create(duckdb_v2_http_session_handle sess
 		}
 		auto result = duckdb::make_uniq<CV2HTTPRequest>(*Convert(session), method, Convert(url, url_length));
 		*request = Convert(result.release());
+	});
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_request_set_budget(duckdb_v2_http_request_handle request,
+                                                  duckdb_v2_http_budget_handle budget,
+                                                  duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(request);
+	return WithErrorHandler(err, [&]() {
+		auto &self = Convert(request)->GetMutable();
+		self.budget = Convert(budget);
 	});
 }
 
@@ -576,7 +732,9 @@ DUCKDB_V2_ERROR duckdb_v2_http_request_send(duckdb_v2_http_request_handle reques
 	DUCKDB_V2_ERROR callback_error = DUCKDB_V2_ERROR_NONE;
 	const auto code = WithErrorHandler(err, [&]() {
 		CV2HTTPRequestSendGuard guard(*Convert(request));
-		auto result = duckdb::make_uniq<CV2HTTPResponse>(SendRequest(Convert(request)->GetOwned(), callback_error));
+		const auto &self = Convert(request)->GetOwned();
+		CV2HTTPBudgetUseGuard budget_guard(self.budget);
+		auto result = duckdb::make_uniq<CV2HTTPResponse>(SendRequest(self, callback_error));
 		*response = Convert(result.release());
 	});
 	if (callback_error == DUCKDB_V2_ERROR_NONE) {
