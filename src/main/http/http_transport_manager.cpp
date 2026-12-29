@@ -327,6 +327,12 @@ HTTPTransportManager::Session HTTPTransportManager::CreateSession(Context &conte
 	return FinishSession(reservation, reservation.state->http_util->InitializeParameters(context, info));
 }
 
+HTTPTransportManager::Session HTTPTransportManager::CreateSession(Context &context, KeyValueSecretReader &secret) {
+	ValidateDatabase(context.GetDatabase());
+	auto reservation = ReserveSession();
+	return FinishSession(reservation, reservation.state->http_util->InitializeParameters(context, secret));
+}
+
 void HTTPTransportManager::SetHTTPUtil(const shared_ptr<HTTPUtil> &new_http_util) {
 	if (!new_http_util) {
 		throw InvalidInputException("HTTP provider cannot be null");

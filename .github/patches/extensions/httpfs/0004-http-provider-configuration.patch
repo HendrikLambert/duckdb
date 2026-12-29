@@ -1,8 +1,41 @@
+diff --git a/src/http/http_request_session.cpp b/src/http/http_request_session.cpp
+index 3d6528c..c8d1b45 100644
+--- a/src/http/http_request_session.cpp
++++ b/src/http/http_request_session.cpp
+@@ -3,8 +3,10 @@
+ #include "duckdb/common/file_lookup_info.hpp"
+ #include "duckdb/main/context.hpp"
+ #include "duckdb/main/config.hpp"
++#include "duckdb/main/secret/secret.hpp"
+ #include "duckdb/main/settings.hpp"
+ #include "http/http_state.hpp"
++#include "s3/s3_provider.hpp"
+
+ namespace duckdb {
+
+@@ -66,8 +68,9 @@ HTTPRequestSession::HTTPRequestSession(HTTPTransportManager::Session transport_s
+ }
+
+ shared_ptr<HTTPRequestSession> HTTPRequestSession::Create(Context &context, optional_ptr<FileLookupInfo> info) {
+-	auto transport_session =
+-	    DBConfig::GetConfig(context.GetDatabase()).GetHTTPTransportManager().CreateSession(context, info);
++	auto &manager = DBConfig::GetConfig(context.GetDatabase()).GetHTTPTransportManager();
++	auto secret = S3SecretConfig::TryResolveHTTPSecret(context, info);
++	auto transport_session = secret ? manager.CreateSession(context, *secret) : manager.CreateSession(context, info);
+ 	HTTPFileOptions file_options;
+ 	file_options.Initialize(context);
+ 	auto snapshot =
 diff --git a/src/http/httpfs.cpp b/src/http/httpfs.cpp
-index e5595d2..1826b74 100644
+index e5595d2..566eccc 100644
 --- a/src/http/httpfs.cpp
 +++ b/src/http/httpfs.cpp
-@@ -51,15 +51,33 @@ void HTTPFSUtil::PrepareAttempt(BaseRequest &request, idx_t attempt, idx_t max_a
+@@ -1,5 +1,4 @@
+ #include "http/httpfs.hpp"
+-#include "s3/s3_provider.hpp"
+ #include "duckdb/logging/logger.hpp"
+ #include "duckdb/logging/log_manager.hpp"
+
+@@ -51,15 +50,33 @@ void HTTPFSUtil::PrepareAttempt(BaseRequest &request, idx_t attempt, idx_t max_a
  	                                           StringUtil::Format("attempt %llu/%llu", attempt, max_attempts)));
  }
 
@@ -40,7 +73,7 @@ index e5595d2..1826b74 100644
  		return initializer.Initialize();
  	}
 
-@@ -69,8 +87,6 @@ private:
+@@ -69,8 +86,6 @@ private:
  		result->state = HTTPState::TryGetState(context);
  		ReadSettings();
  		SetUserAgent();
@@ -49,7 +82,7 @@ index e5595d2..1826b74 100644
  		return std::move(result);
  	}
 
-@@ -83,33 +99,8 @@ private:
+@@ -83,33 +98,8 @@ private:
  		context.TryGetCurrentSetting("ca_cert_file", result->ca_cert_file);
  		// The base set of headers for every request - a matching secret merges over these per key
  		Value extra_http_headers;
@@ -85,7 +118,7 @@ index e5595d2..1826b74 100644
  		}
  	}
 
-@@ -120,57 +111,43 @@ private:
+@@ -120,68 +110,50 @@ private:
  		}
  	}
 
@@ -140,14 +173,6 @@ index e5595d2..1826b74 100644
  	unique_ptr<HTTPFSParams> result;
  };
 
-+static unique_ptr<KeyValueSecretReader> ResolveHTTPSecret(Context &context, optional_ptr<FileLookupInfo> info) {
-+	auto reader = S3SecretConfig::TryResolveHTTPSecret(context, info);
-+	if (reader) {
-+		return reader;
-+	}
-+	return make_uniq<KeyValueSecretReader>(context, info, "http");
-+}
-+
 +unique_ptr<HTTPFSParams> HTTPFSUtil::InitializeBaseParameters(HTTPFSUtil &http_util, Context &context) {
 +	return HTTPParametersInitializer::Create(http_util, context);
 +}
@@ -173,22 +198,29 @@ index e5595d2..1826b74 100644
 +}
 +
  unique_ptr<HTTPParams> HTTPFSUtil::InitializeParameters(Context &context, optional_ptr<FileLookupInfo> info) {
- 	auto result = InitializeRawParameters(*this, context, info);
- 	result->RefreshTransportReuseDomain();
-@@ -181,7 +158,10 @@ unique_ptr<HTTPParams> HTTPFSUtil::InitializeParameters(Context &context, option
-
- unique_ptr<HTTPFSParams> HTTPFSUtil::InitializeRawParameters(HTTPFSUtil &http_util, Context &context,
-                                                              optional_ptr<FileLookupInfo> info) {
--	return HTTPParametersInitializer::Create(http_util, context, info);
-+	auto result = InitializeBaseParameters(http_util, context);
-+	auto reader = ResolveHTTPSecret(context, info);
+-	auto result = InitializeRawParameters(*this, context, info);
++	auto result = InitializeBaseParameters(*this, context);
++	auto reader = HTTPUtil::ResolveSecret(context, info);
 +	ApplySecret(*result, *reader);
-+	return result;
+ 	result->RefreshTransportReuseDomain();
+ 	// Explicit move: returning the derived type as the base type relies on the implicit move rules of C++20 (P1825),
+ 	// which GCC 12 does not apply in C++17 mode
+ 	return std::move(result);
+ }
+
+-unique_ptr<HTTPFSParams> HTTPFSUtil::InitializeRawParameters(HTTPFSUtil &http_util, Context &context,
+-                                                             optional_ptr<FileLookupInfo> info) {
+-	return HTTPParametersInitializer::Create(http_util, context, info);
++unique_ptr<HTTPParams> HTTPFSUtil::InitializeParameters(Context &context, KeyValueSecretReader &secret) {
++	auto result = InitializeBaseParameters(*this, context);
++	ApplySecret(*result, secret);
++	result->RefreshTransportReuseDomain();
++	return std::move(result);
  }
 
  unique_ptr<HTTPParams> HTTPFSParams::Clone() const {
 diff --git a/src/include/http/httpfs_client.hpp b/src/include/http/httpfs_client.hpp
-index 77ed000..8ae664c 100644
+index 77ed000..83e4ba1 100644
 --- a/src/include/http/httpfs_client.hpp
 +++ b/src/include/http/httpfs_client.hpp
 @@ -32,6 +32,7 @@ class HTTPState;
@@ -199,19 +231,21 @@ index 77ed000..8ae664c 100644
  struct HTTPFSParams;
 
  struct HTTPFSHeaderValue {
-@@ -86,7 +87,11 @@ public:
+@@ -86,9 +87,11 @@ public:
 
  public:
  	unique_ptr<HTTPParams> InitializeParameters(Context &context, optional_ptr<FileLookupInfo> info) override;
 -	//! Read HTTPFS settings without publishing a transport reuse domain.
+-	static unique_ptr<HTTPFSParams> InitializeRawParameters(HTTPFSUtil &http_util, Context &context,
+-	                                                        optional_ptr<FileLookupInfo> info);
++	unique_ptr<HTTPParams> InitializeParameters(Context &context, KeyValueSecretReader &secret) override;
 +	//! Capture base settings without resolving or applying secrets.
 +	static unique_ptr<HTTPFSParams> InitializeBaseParameters(HTTPFSUtil &http_util, Context &context);
 +	//! Apply HTTP overrides from an already-resolved reader, without lookup or renewal.
 +	static void ApplySecret(HTTPFSParams &params, KeyValueSecretReader &secret);
-+	//! Capture settings and apply the resolved secret without publishing a transport reuse domain.
- 	static unique_ptr<HTTPFSParams> InitializeRawParameters(HTTPFSUtil &http_util, Context &context,
- 	                                                        optional_ptr<FileLookupInfo> info);
  	unique_ptr<HTTPClient> InitializeClient(HTTPParams &http_params, const string &proto_host_port) override;
+ 	//! Log each retried attempt of a request at the HTTPFS info log level.
+ 	void PrepareAttempt(BaseRequest &request, idx_t attempt, idx_t max_attempts) override;
 diff --git a/src/include/s3/s3_provider.hpp b/src/include/s3/s3_provider.hpp
 index 0ff0378..4f86220 100644
 --- a/src/include/s3/s3_provider.hpp
@@ -293,8 +327,49 @@ index b2dc611..4391adc 100644
  const array<const char *, 14> &S3SecretConfig::CredentialMaterialKeys() {
  	static constexpr array<const char *, 14> CREDENTIAL_MATERIAL_KEYS = {
  	    "key_id",     "secret",   "session_token",          "region",         "endpoint",     "kms_key_id",
+diff --git a/src/s3/s3_request.cpp b/src/s3/s3_request.cpp
+index 5d24cfc..ae5f82b 100644
+--- a/src/s3/s3_request.cpp
++++ b/src/s3/s3_request.cpp
+@@ -462,7 +462,12 @@ static bool IsAuthRefreshStatus(const HTTPResponse &response) {
+ S3RefreshableHTTPParams S3RequestExecutor::ReadRefreshableHTTPParams(HTTPFSUtil &http_util, Context &context,
+                                                                      const OpenFileInfo &file) {
+ 	FileLookupInfo info(file);
+-	auto params = HTTPFSUtil::InitializeRawParameters(http_util, context, info);
++	auto params = HTTPFSUtil::InitializeBaseParameters(http_util, context);
++	auto secret = S3SecretConfig::TryResolveHTTPSecret(context, info);
++	if (!secret) {
++		secret = HTTPUtil::ResolveSecret(context, info);
++	}
++	HTTPFSUtil::ApplySecret(*params, *secret);
+ 	return S3RefreshableHTTPParams(*params);
+ }
+
+diff --git a/test/unittest/http/connection_reuse_test.cpp b/test/unittest/http/connection_reuse_test.cpp
+index 911a0e9..166ac16 100644
+--- a/test/unittest/http/connection_reuse_test.cpp
++++ b/test/unittest/http/connection_reuse_test.cpp
+@@ -9,6 +9,7 @@
+ #include "duckdb/common/string_util.hpp"
+ #include "duckdb/main/config.hpp"
+ #include "duckdb/main/http/http_transport_manager.hpp"
++#include "duckdb/main/secret/secret.hpp"
+
+ namespace duckdb {
+
+@@ -310,7 +311,9 @@ static void RunRawParametersScenario() {
+ 	DuckDB db(nullptr);
+ 	Context &context = db.instance->GetContext();
+ 	for (idx_t domain = 0; domain < 300; domain++) {
+-		auto params = HTTPFSUtil::InitializeRawParameters(http_util, context, nullptr);
++		auto params = HTTPFSUtil::InitializeBaseParameters(http_util, context);
++		auto secret = HTTPUtil::ResolveSecret(context, nullptr);
++		HTTPFSUtil::ApplySecret(*params, *secret);
+ 		params->http_proxy = "unused-proxy" + to_string(domain) + ".test";
+ 		REQUIRE(params->GetTransportReuseDomain() == 0);
+ 	}
 diff --git a/test/unittest/http/http_request_session_test.cpp b/test/unittest/http/http_request_session_test.cpp
-index 11db5b7..de4bfe8 100644
+index 11db5b7..408cbee 100644
 --- a/test/unittest/http/http_request_session_test.cpp
 +++ b/test/unittest/http/http_request_session_test.cpp
 @@ -1,5 +1,10 @@
@@ -308,7 +383,7 @@ index 11db5b7..de4bfe8 100644
  #include "http/http_request_session.hpp"
  #include "s3/s3fs.hpp"
 
-@@ -120,6 +125,219 @@ static HTTPFSParams CreateParams(TrackingHTTPUtil &http_util) {
+@@ -120,6 +125,227 @@ static HTTPFSParams CreateParams(TrackingHTTPUtil &http_util) {
 
  } // namespace
 
@@ -341,7 +416,7 @@ index 11db5b7..de4bfe8 100644
 +
 +	con.BeginTransaction();
 +	FileLookupInfo info("http://example.invalid/file");
-+	auto selected = HTTPFSUtil::InitializeRawParameters(http_util, context, info);
++	auto selected = http_util.InitializeParameters(context, info);
 +	CHECK(selected->timeout == base->timeout);
 +	CHECK(selected->retries == base->retries);
 +	CHECK(selected->keep_alive == base->keep_alive);
@@ -349,7 +424,7 @@ index 11db5b7..de4bfe8 100644
 +	CHECK(selected->http_proxy_port == 8080);
 +	CHECK(selected->override_verify_ssl);
 +	CHECK_FALSE(selected->verify_ssl);
-+	CHECK(selected->bearer_token == "selected-token");
++	CHECK(selected->Cast<HTTPFSParams>().bearer_token == "selected-token");
 +	CHECK(selected->extra_headers.at("X-Base") == "base");
 +	CHECK(selected->extra_headers.at("X-Shared") == "secret");
 +	con.Commit();
@@ -455,12 +530,23 @@ index 11db5b7..de4bfe8 100644
 +		                                        type + "'})");
 +	}
 +	auto &context = con.context->GetContext();
-+	auto &http_util = HTTPFSUtil::GetHTTPUtil(context).Cast<HTTPFSUtil>();
++	auto initialize_info = [&](optional_ptr<FileLookupInfo> info) {
++		auto session = HTTPRequestSession::Create(context, info);
++		return session->Capture().snapshot->Params().Clone();
++	};
 +	auto initialize = [&](const string &path) {
 +		FileLookupInfo info(path);
-+		return HTTPFSUtil::InitializeRawParameters(http_util, context, info);
++		return initialize_info(info);
 +	};
 +
++	SECTION("The transport provider leaves S3 selection to the filesystem consumer") {
++		con.BeginTransaction();
++		FileLookupInfo info("s3://bucket/file");
++		auto transport = context.GetDatabase().config.GetHTTPTransportManager().CreateSession(context, info);
++		CHECK(transport.Parameters().extra_headers.at("X-Selected") == "http");
++		CHECK(initialize_info(info)->extra_headers.at("X-Selected") == "s3");
++		con.Commit();
++	}
 +	SECTION("The first matching provider type wins without merging HTTP fields") {
 +		con.BeginTransaction();
 +		for (const auto &type : {"s3", "r2", "gcs", "aws", "http"}) {
@@ -511,15 +597,12 @@ index 11db5b7..de4bfe8 100644
 +			named.file.extended_info = make_shared_ptr<ExtendedOpenFileInfo>();
 +			named.file.extended_info->options[ExtendedOpenFileInfo::SECRET_OPTION] = Value("pick_http");
 +			if (enabled) {
-+				CHECK(HTTPFSUtil::InitializeRawParameters(http_util, context, named)->extra_headers.at("X-Selected") ==
-+				      "http");
++				CHECK(initialize_info(named)->extra_headers.at("X-Selected") == "http");
 +			} else {
-+				REQUIRE_THROWS_WITH(HTTPFSUtil::InitializeRawParameters(http_util, context, named),
-+				                    Catch::Contains("which this read does not take"));
++				REQUIRE_THROWS_WITH(initialize_info(named), Catch::Contains("which this read does not take"));
 +			}
 +			CHECK(initialize("https://example.invalid/file")->extra_headers.at("X-Selected") == "http");
-+			CHECK(HTTPFSUtil::InitializeRawParameters(http_util, context, nullptr)->extra_headers.at("X-Selected") ==
-+			      "http");
++			CHECK(initialize_info(nullptr)->extra_headers.at("X-Selected") == "http");
 +			con.Commit();
 +		}
 +	}

@@ -13,6 +13,7 @@
 #include "duckdb/main/http/http_util.hpp"
 #include "duckdb/common/file_lookup_info.hpp"
 #include "duckdb/main/http/http_retry_budget.hpp"
+#include "duckdb/main/secret/secret.hpp"
 #include "duckdb/main/settings/http.hpp"
 
 namespace duckdb {
@@ -694,6 +695,14 @@ unique_ptr<HTTPParams> HTTPUtil::InitializeParameters(Context &context, optional
 	auto result = make_uniq<HTTPParams>(*this);
 	result->Initialize(context);
 	return result;
+}
+
+unique_ptr<HTTPParams> HTTPUtil::InitializeParameters(Context &context, KeyValueSecretReader &secret) {
+	throw NotImplementedException("HTTP provider does not support preselected secrets");
+}
+
+unique_ptr<KeyValueSecretReader> HTTPUtil::ResolveSecret(Context &context, optional_ptr<FileLookupInfo> info) {
+	return make_uniq<KeyValueSecretReader>(context, info, "http");
 }
 
 unique_ptr<HTTPResponse> HTTPClient::Request(BaseRequest &request) {

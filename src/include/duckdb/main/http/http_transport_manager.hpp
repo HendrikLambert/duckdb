@@ -69,6 +69,8 @@ public:
 	DUCKDB_API Session CreateSession(DatabaseInstance &db, const string &path) DUCKDB_EXCLUDES(lock);
 	DUCKDB_API Session CreateSession(ClientContext &context, const string &path) DUCKDB_EXCLUDES(lock);
 	DUCKDB_API Session CreateSession(Context &context, optional_ptr<FileLookupInfo> info) DUCKDB_EXCLUDES(lock);
+	//! Use the caller's selection, including a reader with no matching secret. Do not fall back to lookup.
+	DUCKDB_API Session CreateSession(Context &context, KeyValueSecretReader &secret) DUCKDB_EXCLUDES(lock);
 
 private:
 	using ClientKey = HTTPClientPool::ClientKey;

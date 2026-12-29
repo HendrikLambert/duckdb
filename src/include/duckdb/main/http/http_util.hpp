@@ -28,6 +28,7 @@ class HTTPRetryBudget;
 class HTTPTransportManager;
 class HTTPTransportManagerState;
 class Context;
+class KeyValueSecretReader;
 struct FileLookupInfo;
 
 struct HTTPParams {
@@ -540,6 +541,12 @@ public:
 	virtual unique_ptr<HTTPParams> InitializeParameters(DatabaseInstance &db, const string &path);
 	virtual unique_ptr<HTTPParams> InitializeParameters(ClientContext &context, const string &path);
 	virtual unique_ptr<HTTPParams> InitializeParameters(Context &context, optional_ptr<FileLookupInfo> info);
+	//! Initialize with an already-resolved secret, without performing another lookup.
+	DUCKDB_API virtual unique_ptr<HTTPParams> InitializeParameters(Context &context, KeyValueSecretReader &secret);
+
+	//! Resolve an HTTP secret, honoring a named secret's scope and type. Null info uses an empty lookup path.
+	DUCKDB_API static unique_ptr<KeyValueSecretReader> ResolveSecret(Context &context,
+	                                                                 optional_ptr<FileLookupInfo> info);
 
 	virtual unique_ptr<HTTPClient> InitializeClient(HTTPParams &http_params, const string &proto_host_port);
 	DUCKDB_API virtual unique_ptr<HTTPClient> InitializeClientExtended(HTTPParams &http_params,
