@@ -28,19 +28,13 @@ bool HTTPParams::ShouldRedactLogs() const {
 	return !db || Settings::Get<RedactHttpLogsSetting>(*db);
 }
 
-idx_t HTTPParams::GetTransportReuseDomain() const {
-	return transport_reuse_domain;
-}
-
-void HTTPParams::SetTransportReuseDomain(idx_t transport_reuse_domain_p) {
-	transport_reuse_domain = transport_reuse_domain_p;
+string HTTPParams::GetTransportKey() const {
+	return string();
 }
 
 void HTTPParams::RequireServerCertificateVerification() {
 	override_verify_ssl = true;
 	verify_ssl = true;
-	// the domain captured at initialization described the unforced parameters; a provider recaptures a cleared one
-	transport_reuse_domain = 0;
 }
 
 HTTPHeaders::HTTPHeaders(DatabaseInstance &db) {

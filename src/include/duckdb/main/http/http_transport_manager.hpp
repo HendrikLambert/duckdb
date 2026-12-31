@@ -19,7 +19,7 @@ struct HTTPTransportManagerTestHelper;
 //! Owns provider publication and bounded HTTP clients for one DatabaseInstance.
 //! Sessions and managed parameters borrow the owning DatabaseInstance lifetime.
 //! Managed reuse always requires an exact origin and HTTPTransportConfig match.
-//! Provider reuse domains and CanReuse may restrict this further, never bypass it.
+//! CanReuse may restrict this further, never bypass it.
 class HTTPTransportManager {
 public:
 	class Session {

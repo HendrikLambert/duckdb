@@ -6,7 +6,7 @@ namespace duckdb {
 
 bool HTTPClientPool::ClientKey::operator==(const ClientKey &other) const {
 	return provider_epoch == other.provider_epoch && connection_epoch == other.connection_epoch &&
-	       session_id == other.session_id && reuse_domain == other.reuse_domain && origin_hash == other.origin_hash &&
+	       session_id == other.session_id && origin_hash == other.origin_hash &&
 	       transport_config_hash == other.transport_config_hash;
 }
 
@@ -17,7 +17,6 @@ hash_t HTTPClientPool::ClientKeyHash::operator()(const ClientKey &key) const {
 	};
 	combine(std::hash<uint64_t> {}(key.connection_epoch));
 	combine(std::hash<idx_t> {}(key.session_id));
-	combine(std::hash<idx_t> {}(key.reuse_domain));
 	combine(key.origin_hash);
 	combine(key.transport_config_hash);
 	return result;

@@ -13,9 +13,10 @@ namespace duckdb {
 
 struct HTTPParams;
 
-//! Owns core's connection-affecting settings: active proxy endpoint/credentials and TLS verification override.
+//! Owns the connection-affecting settings: active proxy endpoint/credentials, TLS verification override and the
+//! provider's transport key.
 //! Inactive proxy fields and verify_ssl without an override do not affect compatibility.
-//! Request headers, callbacks and provider-specific settings are not part of this key.
+//! Request headers and callbacks are not part of this key.
 //! New connection-affecting HTTPParams fields must be included here.
 class HTTPTransportConfig {
 public:
@@ -33,6 +34,7 @@ private:
 	string proxy_password;
 	bool override_verify_ssl = false;
 	bool verify_ssl = true;
+	string transport_key;
 };
 
 } // namespace duckdb

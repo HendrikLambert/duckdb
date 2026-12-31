@@ -1,0 +1,548 @@
+diff --git a/src/http/http_request_session.cpp b/src/http/http_request_session.cpp
+index badd296..5c6068a 100644
+--- a/src/http/http_request_session.cpp
++++ b/src/http/http_request_session.cpp
+@@ -25,15 +25,9 @@ void HTTPFileOptions::Initialize(Context &context) {
+ 	}
+ }
+ 
+-static HTTPFSParams FinalizeSnapshotParams(const HTTPFSParams &params) {
+-	auto result = params;
+-	result.RefreshTransportReuseDomain();
+-	return result;
+-}
+-
+ HTTPRequestSnapshot::HTTPRequestSnapshot(const HTTPFSParams &params, const HTTPFileOptions &file_options_p,
+                                          HTTPRequestSnapshotType type_p)
+-    : type(type_p), params(FinalizeSnapshotParams(params)), file_options(file_options_p) {
++    : type(type_p), params(params), file_options(file_options_p) {
+ }
+ 
+ HTTPRequestSnapshot::~HTTPRequestSnapshot() = default;
+diff --git a/src/http/httpfs.cpp b/src/http/httpfs.cpp
+index ff7c4e2..2ea2beb 100644
+--- a/src/http/httpfs.cpp
++++ b/src/http/httpfs.cpp
+@@ -56,7 +56,6 @@ unique_ptr<HTTPParams> HTTPFSUtil::InitializePreparedParameters(Context &context
+ 	context.TryGetCurrentSetting("enable_server_cert_verification", result->enable_server_cert_verification);
+ 	context.TryGetCurrentSetting("ca_cert_file", result->ca_cert_file);
+ 	result->user_agent = StringUtil::Format("%s %s", context.GetDatabase().config.UserAgent(), DuckDB::SourceID());
+-	result->RefreshTransportReuseDomain();
+ 	// Explicit move: returning the derived type as the base type relies on the implicit move rules of C++20 (P1825),
+ 	// which GCC 12 does not apply in C++17 mode
+ 	return std::move(result);
+diff --git a/src/http/httpfs_curl_client.cpp b/src/http/httpfs_curl_client.cpp
+index f714f35..ce72bc6 100644
+--- a/src/http/httpfs_curl_client.cpp
++++ b/src/http/httpfs_curl_client.cpp
+@@ -1,5 +1,6 @@
+ #include "http/httpfs_client.hpp"
+ #include "http/http_state.hpp"
++#include "duckdb/main/http/http_transport_config.hpp"
+ #include "duckdb/common/thread_annotation/thread_annotation.hpp"
+ #include "duckdb/logging/logger.hpp"
+ 
+@@ -277,15 +278,13 @@ private:
+ 
+ 	private:
+ 		static void InitializeHandle(HTTPFSCurlClient &client, const HTTPFSParams &params) {
+-			const auto reuse_domain = params.GetTransportReuseDomain();
+-			if (client.curl && client.transport_reuse_domain.IsValid() &&
+-			    client.transport_reuse_domain.GetIndex() == reuse_domain) {
++			if (client.CanReuse(params)) {
+ 				return;
+ 			}
+ 			HTTPFSCurlClient::InitCurlGlobal();
+ 			client.curl = make_uniq<CURLHandle>(params.ca_cert_file.empty());
+ 			client.curl->SetOption(CURLOPT_HTTPAUTH, CURLAUTH_NONE);
+-			client.transport_reuse_domain = reuse_domain;
++			client.transport_config = HTTPTransportConfig(params);
+ 			client.ca_cert_bundle.reset();
+ 			if (!params.VerifyServerCertificate()) {
+ 				return;
+@@ -518,7 +517,6 @@ public:
+ public:
+ 	void Initialize(HTTPParams &http_p) override {
+ 		auto &http_params = http_p.Cast<HTTPFSParams>();
+-		http_params.PrepareTransportReuseDomain();
+ 		if (CanReuse(http_params) &&
+ 		    http_params.http_util.GetTransportReusePolicy() == HTTPTransportReusePolicy::SHARED && http_params.logger &&
+ 		    http_params.logger->ShouldLog(HTTPFSInfoLogType::NAME, HTTPFSInfoLogType::LEVEL)) {
+@@ -529,9 +527,7 @@ public:
+ 	}
+ 
+ 	bool CanReuse(const HTTPParams &http_p) const override {
+-		auto &http_params = http_p.Cast<HTTPFSParams>();
+-		return curl && http_params.CanReuseTransport() && transport_reuse_domain.IsValid() &&
+-		       transport_reuse_domain.GetIndex() == http_params.GetTransportReuseDomain();
++		return curl && transport_config.Matches(http_p);
+ 	}
+ 	static void AddUserAgentIfAvailable(HTTPFSParams &http_params, HTTPHeaders &header_map) {
+ 		if (!http_params.user_agent.empty()) {
+@@ -1102,15 +1098,14 @@ private:
+ 	optional_ptr<HTTPState> state;
+ 	unique_ptr<RequestInfo> request_info;
+ 	CURLURLHandle curl_base_url;
+-	//! Reuse domain used to configure the current connection.
+-	optional_idx transport_reuse_domain;
++	//! The settings the current handle was created with.
++	HTTPTransportConfig transport_config;
+ 	//! Kept alive for as long as the handle refers to it
+ 	shared_ptr<const string> ca_cert_bundle;
+ };
+ 
+ unique_ptr<HTTPClient> HTTPFSCurlUtil::InitializeClient(HTTPParams &http_params, const string &proto_host_port) {
+ 	auto &httpfs_params = http_params.Cast<HTTPFSParams>();
+-	httpfs_params.PrepareTransportReuseDomain();
+ 	if (connection_caching_enabled && http_params.logger &&
+ 	    http_params.logger->ShouldLog(HTTPFSInfoLogType::NAME, HTTPFSInfoLogType::LEVEL)) {
+ 		http_params.logger->WriteLog(HTTPFSInfoLogType::NAME, HTTPFSInfoLogType::LEVEL,
+diff --git a/src/http/httpfs_httplib_client.cpp b/src/http/httpfs_httplib_client.cpp
+index 924dd0d..156b5b4 100644
+--- a/src/http/httpfs_httplib_client.cpp
++++ b/src/http/httpfs_httplib_client.cpp
+@@ -1,5 +1,6 @@
+ #include "http/httpfs_client.hpp"
+ #include "http/http_state.hpp"
++#include "duckdb/main/http/http_transport_config.hpp"
+ #include "duckdb/common/time_point.hpp"
+ #define CPPHTTPLIB_OPENSSL_SUPPORT
+ #include "httplib.hpp"
+@@ -71,11 +72,8 @@ public:
+ public:
+ 	void Initialize(HTTPParams &http_p) override {
+ 		auto &http_params = http_p.Cast<HTTPFSParams>();
+-		http_params.PrepareTransportReuseDomain();
+-		const auto new_reuse_domain = http_params.GetTransportReuseDomain();
+-		const bool connection_changed =
+-		    !transport_reuse_domain.IsValid() || transport_reuse_domain.GetIndex() != new_reuse_domain;
+-		if (transport_reuse_domain.IsValid() && connection_changed) {
++		const bool connection_changed = !CanReuse(http_params);
++		if (transport_config && connection_changed) {
+ 			client = make_uniq<duckdb_httplib_openssl::Client>(GetBaseUrl());
+ 		}
+ 		client->set_follow_location(http_params.follow_location);
+@@ -113,13 +111,13 @@ public:
+ 			client->set_proxy_basic_auth("", "");
+ 		}
+ 		state = http_params.state;
+-		transport_reuse_domain = new_reuse_domain;
++		if (connection_changed) {
++			transport_config = HTTPTransportConfig(http_params);
++		}
+ 	}
+ 
+ 	bool CanReuse(const HTTPParams &http_p) const override {
+-		auto &http_params = http_p.Cast<HTTPFSParams>();
+-		return http_params.CanReuseTransport() && transport_reuse_domain.IsValid() &&
+-		       transport_reuse_domain.GetIndex() == http_params.GetTransportReuseDomain();
++		return transport_config && transport_config->Matches(http_p);
+ 	}
+ 
+ 	void Cleanup() override {
+@@ -327,13 +325,12 @@ private:
+ private:
+ 	unique_ptr<duckdb_httplib_openssl::Client> client;
+ 	optional_ptr<HTTPState> state;
+-	//! Reuse domain used to configure the current connection.
+-	optional_idx transport_reuse_domain;
++	//! The settings the current connection was configured with.
++	optional<HTTPTransportConfig> transport_config;
+ };
+ 
+ unique_ptr<HTTPClient> HTTPFSUtil::InitializeClient(HTTPParams &http_params, const string &proto_host_port) {
+ 	auto &httpfs_params = http_params.Cast<HTTPFSParams>();
+-	httpfs_params.PrepareTransportReuseDomain();
+ 	auto client = make_uniq<HTTPFSClient>(httpfs_params, proto_host_port);
+ 	return std::move(client);
+ }
+diff --git a/src/http/httpfs_transport.cpp b/src/http/httpfs_transport.cpp
+index 13126ec..28358dd 100644
+--- a/src/http/httpfs_transport.cpp
++++ b/src/http/httpfs_transport.cpp
+@@ -1,5 +1,3 @@
+-#include "http/httpfs_transport.hpp"
+-
+ #include "http/httpfs_client.hpp"
+ 
+ #include "duckdb/common/string_util.hpp"
+@@ -13,76 +11,14 @@
+ 
+ namespace duckdb {
+ 
+-void HTTPFSParams::RefreshTransportReuseDomain() {
+-	http_util.Cast<HTTPFSUtil>().SetTransportReuseDomain(*this);
+-}
+-
+-void HTTPFSParams::PrepareTransportReuseDomain() {
+-	if (GetTransportReuseDomain() == 0) {
+-		RefreshTransportReuseDomain();
+-	}
+-	if (!transport_reuse_config.reuse_domain.IsValid() ||
+-	    transport_reuse_config.reuse_domain.GetIndex() != GetTransportReuseDomain() ||
+-	    !transport_reuse_config.Matches(*this)) {
+-		throw InvalidInputException("HTTP transport parameters changed after their reuse domain was captured");
+-	}
+-}
+-
+-bool HTTPFSParams::CanReuseTransport() const {
+-	return transport_reusable && transport_reuse_config.reuse_domain.IsValid() &&
+-	       transport_reuse_config.reuse_domain.GetIndex() == GetTransportReuseDomain() &&
+-	       transport_reuse_config.Matches(*this);
+-}
+-
+-void HTTPFSParams::SetTransportReuseConfig(const HTTPFSConnectionConfig &config, bool transport_reusable_p) {
+-	transport_reuse_config = config;
+-	transport_reusable = transport_reusable_p;
+-	SetTransportReuseDomain(config.reuse_domain.GetIndex());
++string HTTPFSParams::GetTransportKey() const {
++	return (VerifyServerCertificate() ? "verify:" : "no_verify:") + ca_cert_file;
+ }
+ 
+ bool HTTPFSParams::VerifyServerCertificate() const {
+ 	return override_verify_ssl ? verify_ssl : http_util.Cast<HTTPFSUtil>().GetDefaultVerifySSL(*this);
+ }
+ 
+-HTTPFSConnectionConfig HTTPFSConnectionConfig::Create(const HTTPFSParams &params) {
+-	HTTPFSConnectionConfig result;
+-	result.transport_config = HTTPTransportConfig(params);
+-	result.ca_cert_file = params.ca_cert_file;
+-	result.verify_ssl = params.VerifyServerCertificate();
+-	return result;
+-}
+-
+-bool HTTPFSConnectionConfig::Matches(const HTTPFSParams &params) const {
+-	return transport_config.Matches(params) && ca_cert_file == params.ca_cert_file &&
+-	       verify_ssl == params.VerifyServerCertificate();
+-}
+-
+-bool HTTPFSConnectionConfig::operator==(const HTTPFSConnectionConfig &other) const {
+-	return transport_config == other.transport_config && ca_cert_file == other.ca_cert_file &&
+-	       verify_ssl == other.verify_ssl;
+-}
+-
+-void HTTPFSUtil::SetTransportReuseDomain(HTTPFSParams &params) {
+-	auto config = HTTPFSConnectionConfig::Create(params);
+-	annotated_lock_guard<annotated_mutex> guard(transport_reuse_lock);
+-	for (auto &entry : transport_reuse_domains) {
+-		if (entry == config) {
+-			params.SetTransportReuseConfig(entry, true);
+-			return;
+-		}
+-	}
+-	if (next_transport_reuse_domain == DConstants::INVALID_INDEX) {
+-		throw InternalException("HTTPFS transport reuse domain identifiers exhausted");
+-	}
+-	config.reuse_domain = next_transport_reuse_domain++;
+-	if (transport_reuse_domains.size() == MAX_TRANSPORT_REUSE_DOMAINS) {
+-		params.SetTransportReuseConfig(config, false);
+-		return;
+-	}
+-	transport_reuse_domains.push_back(std::move(config));
+-	params.SetTransportReuseConfig(transport_reuse_domains.back(), true);
+-}
+-
+ bool HTTPFSUtil::GetDefaultVerifySSL(const HTTPFSParams &params) const {
+ 	return params.enable_server_cert_verification;
+ }
+diff --git a/src/include/http/httpfs_client.hpp b/src/include/http/httpfs_client.hpp
+index 5692ce8..d21f7c2 100644
+--- a/src/include/http/httpfs_client.hpp
++++ b/src/include/http/httpfs_client.hpp
+@@ -4,7 +4,6 @@
+ #include "duckdb/common/mutex.hpp"
+ #include "duckdb/common/unordered_map.hpp"
+ #include "duckdb/logging/log_type.hpp"
+-#include "http/httpfs_transport.hpp"
+ 
+ namespace duckdb {
+ 
+@@ -55,9 +54,8 @@ public:
+ 
+ public:
+ 	unique_ptr<HTTPParams> Clone() const;
+-	void RefreshTransportReuseDomain();
+-	void PrepareTransportReuseDomain();
+-	bool CanReuseTransport() const;
++	//! The CA file and whether certificates are verified, which depends on the provider's default.
++	string GetTransportKey() const override;
+ 	bool VerifyServerCertificate() const;
+ 
+ public:
+@@ -69,17 +67,6 @@ public:
+ 	string ca_cert_file;
+ 	shared_ptr<HTTPState> state;
+ 	string user_agent = {""};
+-
+-private:
+-	friend class HTTPFSUtil;
+-
+-	void SetTransportReuseConfig(const HTTPFSConnectionConfig &config, bool transport_reusable);
+-
+-private:
+-	//! Exact configuration captured with the current reuse domain.
+-	HTTPFSConnectionConfig transport_reuse_config;
+-	//! Whether the captured domain may reuse a client.
+-	bool transport_reusable = false;
+ };
+ 
+ class HTTPFSUtil : public HTTPUtil {
+@@ -124,22 +111,13 @@ protected:
+ private:
+ 	friend struct HTTPFSParams;
+ 
+-	void SetTransportReuseDomain(HTTPFSParams &params);
+ 	virtual bool GetDefaultVerifySSL(const HTTPFSParams &params) const;
+ 
+ private:
+-	//! Bound retained proxy credentials and lookup cost; overflow domains cannot reuse clients.
+-	static constexpr idx_t MAX_TRANSPORT_REUSE_DOMAINS = 256;
+-	//! Protects transport domain interning.
+-	annotated_mutex transport_reuse_lock;
+-	//! Exact reusable configurations retained by this provider.
+-	vector<HTTPFSConnectionConfig> transport_reuse_domains DUCKDB_GUARDED_BY(transport_reuse_lock);
+ 	//! Protects the certificate bundle cache.
+ 	mutex certificate_lock;
+ 	//! Bundles read so far, by ca_cert_file setting (the empty string for the default locations).
+ 	unordered_map<string, shared_ptr<const string>> certificate_bundles;
+-	//! Next non-recycled transport domain identity.
+-	idx_t next_transport_reuse_domain DUCKDB_GUARDED_BY(transport_reuse_lock) = 1;
+ };
+ 
+ #ifndef __EMSCRIPTEN__
+diff --git a/src/include/http/httpfs_transport.hpp b/src/include/http/httpfs_transport.hpp
+deleted file mode 100644
+index b3f76a0..0000000
+--- a/src/include/http/httpfs_transport.hpp
++++ /dev/null
+@@ -1,26 +0,0 @@
+-#pragma once
+-
+-#include "duckdb/common/optional_idx.hpp"
+-#include "duckdb/main/http/http_transport_config.hpp"
+-
+-namespace duckdb {
+-
+-struct HTTPFSParams;
+-
+-struct HTTPFSConnectionConfig {
+-public:
+-	static HTTPFSConnectionConfig Create(const HTTPFSParams &params);
+-	bool Matches(const HTTPFSParams &params) const;
+-	bool operator==(const HTTPFSConnectionConfig &other) const;
+-
+-public:
+-	//! Domain identity, unset until the configuration is captured.
+-	optional_idx reuse_domain;
+-	//! Common proxy and TLS-override settings, also enforced by the core pool.
+-	HTTPTransportConfig transport_config;
+-	string ca_cert_file;
+-	//! Effective server certificate verification setting.
+-	bool verify_ssl = true;
+-};
+-
+-} // namespace duckdb
+diff --git a/test/unittest/http/connection_reuse_test.cpp b/test/unittest/http/connection_reuse_test.cpp
+index 3696353..957904f 100644
+--- a/test/unittest/http/connection_reuse_test.cpp
++++ b/test/unittest/http/connection_reuse_test.cpp
+@@ -210,35 +210,29 @@ static void RunCurlConnectionCachingPolicyScenario() {
+ }
+ 
+ static void RunConnectionCompatibilityScenario(HTTPFSUtil &http_util) {
++	const bool is_curl = http_util.GetName() == "HTTPFS-Curl";
++	auto toggle_default_verification = [&](HTTPFSParams &params) {
++		auto &setting = is_curl ? params.enable_curl_server_cert_verification : params.enable_server_cert_verification;
++		setting = !setting;
++	};
+ 	HTTPFSParams params(http_util);
+-	REQUIRE_FALSE(params.CanReuseTransport());
+-	REQUIRE_FALSE(HTTPFSConnectionConfig::Create(params).reuse_domain.IsValid());
+ 	params.http_proxy = "proxy.test";
+ 	params.http_proxy_port = 8080;
+ 	params.http_proxy_username = "user";
+ 	params.http_proxy_password = "password";
+ 	params.override_verify_ssl = true;
+ 	params.verify_ssl = true;
+-	REQUIRE(params.VerifyServerCertificate());
+ 	auto client = http_util.InitializeClient(params, "http://localhost");
+ 	REQUIRE(client->CanReuse(params));
+-	REQUIRE(params.GetTransportReuseDomain() != 0);
+-
+-	HTTPFSParams equivalent(http_util);
+-	equivalent.http_proxy = params.http_proxy;
+-	equivalent.http_proxy_port = params.http_proxy_port;
+-	equivalent.http_proxy_username = params.http_proxy_username;
+-	equivalent.http_proxy_password = params.http_proxy_password;
+-	equivalent.override_verify_ssl = params.override_verify_ssl;
+-	equivalent.verify_ssl = params.verify_ssl;
+-	equivalent.RefreshTransportReuseDomain();
+-	REQUIRE(equivalent.GetTransportReuseDomain() == params.GetTransportReuseDomain());
+ 
+ 	auto require_incompatible = [&](const std::function<void(HTTPFSParams &)> &modify) {
+ 		auto changed = params;
+ 		modify(changed);
+ 		REQUIRE_FALSE(client->CanReuse(changed));
+-		REQUIRE_THROWS_WITH(client->Initialize(changed), Catch::Contains("transport parameters changed"));
++		client->Initialize(changed);
++		REQUIRE(client->CanReuse(changed));
++		REQUIRE_FALSE(client->CanReuse(params));
++		client->Initialize(params);
+ 	};
+ 	require_incompatible([](HTTPFSParams &changed) { changed.http_proxy = "other-proxy.test"; });
+ 	require_incompatible([](HTTPFSParams &changed) { changed.http_proxy_port = 8123; });
+@@ -250,106 +244,25 @@ static void RunConnectionCompatibilityScenario(HTTPFSUtil &http_util) {
+ 	require_incompatible([](HTTPFSParams &changed) { changed.override_verify_ssl = false; });
+ 
+ 	auto bearer_changed = params;
+-	auto auth = make_shared_ptr<HTTPFSAuthProvider>();
+-	bearer_changed.SetAuthentication(auth, nullptr);
++	bearer_changed.SetAuthentication(make_shared_ptr<HTTPFSAuthProvider>(), nullptr);
+ 	HTTPFSAuthProvider::SetBearerToken(bearer_changed, "token");
+-	REQUIRE(bearer_changed.GetAuthProvider() == auth);
+-	bearer_changed.RefreshTransportReuseDomain();
+-	REQUIRE(bearer_changed.GetTransportReuseDomain() == params.GetTransportReuseDomain());
+ 	REQUIRE(client->CanReuse(bearer_changed));
+ 
+-	auto ignored_backend_default = params;
+-	if (http_util.GetName() == "HTTPFS-Curl") {
+-		ignored_backend_default.enable_curl_server_cert_verification = false;
+-	} else {
+-		ignored_backend_default.enable_server_cert_verification = true;
+-	}
+-	ignored_backend_default.RefreshTransportReuseDomain();
+-	REQUIRE(ignored_backend_default.GetTransportReuseDomain() == params.GetTransportReuseDomain());
+-
+-	HTTPFSParams backend_default(http_util);
+-	REQUIRE(backend_default.VerifyServerCertificate() == (http_util.GetName() == "HTTPFS-Curl"));
+-	backend_default.RefreshTransportReuseDomain();
+-	auto changed_backend_default = backend_default;
+-	if (http_util.GetName() == "HTTPFS-Curl") {
+-		changed_backend_default.enable_curl_server_cert_verification = false;
+-	} else {
+-		changed_backend_default.enable_server_cert_verification = true;
+-	}
+-	changed_backend_default.RefreshTransportReuseDomain();
+-	REQUIRE(changed_backend_default.VerifyServerCertificate() != backend_default.VerifyServerCertificate());
+-	REQUIRE(changed_backend_default.GetTransportReuseDomain() != backend_default.GetTransportReuseDomain());
+-
+-	HTTPFSParams first_without_proxy(http_util);
+-	first_without_proxy.http_proxy_port = 1234;
+-	first_without_proxy.http_proxy_username = "ignored-user";
+-	first_without_proxy.http_proxy_password = "ignored-password";
+-	first_without_proxy.RefreshTransportReuseDomain();
+-	HTTPFSParams second_without_proxy(http_util);
+-	second_without_proxy.http_proxy_port = 5678;
+-	second_without_proxy.http_proxy_username = "other-ignored-user";
+-	second_without_proxy.http_proxy_password = "other-ignored-password";
+-	second_without_proxy.RefreshTransportReuseDomain();
+-	REQUIRE(first_without_proxy.GetTransportReuseDomain() == second_without_proxy.GetTransportReuseDomain());
+-}
+-
+-static void RunTransportReuseDomainBoundScenario() {
+-	HTTPFSUtil http_util;
+-	for (idx_t domain = 0; domain < 256; domain++) {
+-		HTTPFSParams params(http_util);
+-		params.http_proxy = "proxy" + to_string(domain) + ".test";
+-		params.RefreshTransportReuseDomain();
+-		REQUIRE(params.CanReuseTransport());
+-	}
+-	HTTPFSParams overflow(http_util);
+-	overflow.http_proxy = "overflow-proxy.test";
+-	overflow.RefreshTransportReuseDomain();
+-	REQUIRE(overflow.GetTransportReuseDomain() != 0);
+-	REQUIRE_FALSE(overflow.CanReuseTransport());
+-	overflow.http_proxy = "changed-overflow-proxy.test";
+-	REQUIRE_THROWS_WITH(http_util.InitializeClient(overflow, "http://localhost"),
+-	                    Catch::Contains("transport parameters changed"));
+-}
+-
+-static void RunRawParametersScenario() {
+-	HTTPFSUtil http_util;
+-	DuckDB db(nullptr);
+-	Context &context = db.instance->GetContext();
+-	for (idx_t domain = 0; domain < 300; domain++) {
+-		auto params = make_uniq<HTTPFSParams>(http_util);
+-		params->Initialize(context);
+-		auto auth = make_shared_ptr<HTTPFSAuthProvider>();
+-		auto prepared = auth->Prepare(context, nullptr);
+-		params->ApplyHTTPOptions(*prepared.http_options);
+-		params->SetAuthentication(auth, prepared.state);
+-		params->http_proxy = "unused-proxy" + to_string(domain) + ".test";
+-		REQUIRE(params->GetTransportReuseDomain() == 0);
+-	}
+-	HTTPFSParams finalized(http_util);
+-	finalized.http_proxy = "first-finalized-proxy.test";
+-	finalized.RefreshTransportReuseDomain();
+-	REQUIRE(finalized.GetTransportReuseDomain() == 1);
+-}
+-
+-static void RunSnapshotProviderDomainScenario() {
+-	HTTPFSUtil captured_provider;
+-	HTTPFSUtil current_provider;
+-	HTTPFSParams captured_params(captured_provider);
+-	captured_params.http_proxy = "stale-proxy.test";
+-	captured_params.RefreshTransportReuseDomain();
+-	HTTPFSParams refreshed_params(current_provider);
+-	refreshed_params.http_proxy = "fresh-proxy.test";
+-	refreshed_params.RefreshTransportReuseDomain();
+-	REQUIRE(captured_params.GetTransportReuseDomain() == refreshed_params.GetTransportReuseDomain());
+-
+-	auto merged_params = captured_params;
+-	merged_params.http_proxy = refreshed_params.http_proxy;
+-	HTTPRequestSnapshot replacement(merged_params, HTTPFileOptions());
+-	HTTPFSParams expected(captured_provider);
+-	expected.http_proxy = refreshed_params.http_proxy;
+-	expected.RefreshTransportReuseDomain();
+-	REQUIRE(replacement.Params().GetTransportReuseDomain() == expected.GetTransportReuseDomain());
+-	REQUIRE(replacement.Params().GetTransportReuseDomain() != refreshed_params.GetTransportReuseDomain());
++	// The override decides, not the default.
++	auto ignored_default = params;
++	toggle_default_verification(ignored_default);
++	REQUIRE(client->CanReuse(ignored_default));
++
++	HTTPFSParams without_proxy(http_util);
++	without_proxy.http_proxy_port = 1234;
++	without_proxy.http_proxy_username = "ignored-user";
++	REQUIRE(without_proxy.VerifyServerCertificate() == is_curl);
++	client->Initialize(without_proxy);
++	REQUIRE(client->CanReuse(HTTPFSParams(http_util)));
++	toggle_default_verification(without_proxy);
++	REQUIRE_FALSE(client->CanReuse(without_proxy));
++	without_proxy.RequireServerCertificateVerification();
++	REQUIRE_FALSE(client->CanReuse(without_proxy));
+ }
+ 
+ static void RunConnectionReuseScenario(const string &client_implementation) {
+@@ -1043,7 +956,6 @@ TEST_CASE("HTTP parameters initialized directly keep the HTTP secret", "[httpfs]
+ 
+ 			// The proxy does not exist.
+ 			params->http_proxy.clear();
+-			params->Cast<HTTPFSParams>().RefreshTransportReuseDomain();
+ 			GetRequestInfo request(server.HTTPPath(), HTTPHeaders(), *params);
+ 			REQUIRE(http_util.Request(request)->Success());
+ 			auto observations = server.Observations();
+@@ -1188,15 +1100,6 @@ TEST_CASE("Curl connection caching selects the manager reuse policy", "[httpfs][
+ 		HTTPFSCurlUtil http_util;
+ 		RunConnectionCompatibilityScenario(http_util);
+ 	}
+-	SECTION("exact connection domain retention is bounded") {
+-		RunTransportReuseDomainBoundScenario();
+-	}
+-	SECTION("raw parameter reads do not publish connection domains") {
+-		RunRawParametersScenario();
+-	}
+-	SECTION("request snapshots use their captured provider's domain") {
+-		RunSnapshotProviderDomainScenario();
+-	}
+ 	SECTION("httplib reuses its session connection") {
+ 		RunConnectionReuseScenario("httplib");
+ 	}
+@@ -1225,7 +1128,6 @@ TEST_CASE("HTTP clients isolate request credentials across connections",
+ 			first_params.extra_headers["X-Connection"] = "first";
+ 			HTTPFSAuthProvider::SetBearerToken(second_params, "second-token");
+ 			second_params.extra_headers["X-Connection"] = "second";
+-			REQUIRE(first_params.GetTransportReuseDomain() == second_params.GetTransportReuseDomain());
+ 			auto request = [&](HTTPTransportManager::Session &session) {
+ 				HTTPRequestSnapshot snapshot(session.Parameters().Cast<HTTPFSParams>(), HTTPFileOptions());
+ 				auto request_state = snapshot.CreateRequest();

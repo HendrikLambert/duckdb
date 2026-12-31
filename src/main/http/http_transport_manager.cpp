@@ -485,7 +485,6 @@ HTTPTransportManager::Lease HTTPTransportManager::Acquire(Session &session, HTTP
 	key.provider_epoch = state.provider_epoch;
 	key.session_id =
 	    state.reuse_policy == HTTPTransportReusePolicy::SESSION_LOCAL ? session.session_id : DConstants::INVALID_INDEX;
-	key.reuse_domain = params.GetTransportReuseDomain();
 	key.origin_hash = std::hash<string> {}(origin);
 	key.transport_config_hash = transport_config.Hash();
 

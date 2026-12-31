@@ -26,7 +26,6 @@ public:
 		idx_t provider_epoch = DConstants::INVALID_INDEX;
 		uint64_t connection_epoch = 0;
 		idx_t session_id = DConstants::INVALID_INDEX;
-		idx_t reuse_domain = 0;
 		hash_t origin_hash = 0;
 		hash_t transport_config_hash = 0;
 	};

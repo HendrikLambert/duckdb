@@ -5,7 +5,8 @@
 namespace duckdb {
 
 HTTPTransportConfig::HTTPTransportConfig(const HTTPParams &params)
-    : override_verify_ssl(params.override_verify_ssl), verify_ssl(!params.override_verify_ssl || params.verify_ssl) {
+    : override_verify_ssl(params.override_verify_ssl), verify_ssl(!params.override_verify_ssl || params.verify_ssl),
+      transport_key(params.GetTransportKey()) {
 	if (!params.http_proxy.empty()) {
 		proxy_host = params.http_proxy;
 		proxy_port = params.http_proxy_port;
@@ -18,7 +19,7 @@ HTTPTransportConfig::HTTPTransportConfig(const HTTPParams &params)
 
 bool HTTPTransportConfig::Matches(const HTTPParams &params) const {
 	if (proxy_host != params.http_proxy || override_verify_ssl != params.override_verify_ssl ||
-	    verify_ssl != (!params.override_verify_ssl || params.verify_ssl)) {
+	    verify_ssl != (!params.override_verify_ssl || params.verify_ssl) || transport_key != params.GetTransportKey()) {
 		return false;
 	}
 	if (proxy_host.empty()) {
@@ -31,7 +32,7 @@ bool HTTPTransportConfig::Matches(const HTTPParams &params) const {
 bool HTTPTransportConfig::operator==(const HTTPTransportConfig &other) const {
 	return proxy_host == other.proxy_host && proxy_port == other.proxy_port && proxy_username == other.proxy_username &&
 	       proxy_password == other.proxy_password && override_verify_ssl == other.override_verify_ssl &&
-	       verify_ssl == other.verify_ssl;
+	       verify_ssl == other.verify_ssl && transport_key == other.transport_key;
 }
 
 hash_t HTTPTransportConfig::Hash() const {
@@ -44,6 +45,7 @@ hash_t HTTPTransportConfig::Hash() const {
 	combine(std::hash<string> {}(proxy_password));
 	combine(std::hash<bool> {}(override_verify_ssl));
 	combine(std::hash<bool> {}(verify_ssl));
+	combine(std::hash<string> {}(transport_key));
 	return result;
 }
 

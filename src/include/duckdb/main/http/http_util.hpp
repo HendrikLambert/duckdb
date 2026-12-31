@@ -80,9 +80,10 @@ public:
 	DUCKDB_API void SetAuthentication(shared_ptr<HTTPAuthProvider> provider, shared_ptr<const HTTPAuthState> state);
 	DUCKDB_API shared_ptr<HTTPAuthProvider> GetAuthProvider() const;
 	DUCKDB_API optional_ptr<const HTTPAuthState> GetAuthState() const;
-	DUCKDB_API idx_t GetTransportReuseDomain() const;
+	//! Connection-affecting settings that only the provider knows. Connections are only reused with an equal key.
+	DUCKDB_API virtual string GetTransportKey() const;
 	//! Require server certificate verification for the requests made with these parameters, whatever the settings and
-	//! secrets they were initialized from said. The provider recaptures its connection-reuse domain from the new values
+	//! secrets they were initialized from said.
 	DUCKDB_API void RequireServerCertificateVerification();
 
 	template <class TARGET>
@@ -95,10 +96,6 @@ public:
 		DynamicCastCheck<TARGET>(this);
 		return reinterpret_cast<const TARGET &>(*this);
 	}
-
-protected:
-	//! Adds a provider-specific partition to the manager's reuse key.
-	DUCKDB_API void SetTransportReuseDomain(idx_t transport_reuse_domain);
 
 private:
 	friend class HTTPUtil;
@@ -114,8 +111,6 @@ private:
 	optional_ptr<HTTPTransportManagerState> transport_state;
 	//! Manager-issued identity used for session-local reuse.
 	idx_t transport_session_id = DConstants::INVALID_INDEX;
-	//! Provider-issued identity for transport-compatible parameters.
-	idx_t transport_reuse_domain = 0;
 	//! Must outlive auth_state, so it is declared first.
 	shared_ptr<HTTPAuthProvider> auth_provider;
 	shared_ptr<const HTTPAuthState> auth_state;
@@ -562,7 +557,7 @@ public:
 	DUCKDB_API unique_ptr<HTTPParams> PrepareParameters(Context &context, optional_ptr<FileLookupInfo> info,
 	                                                    const shared_ptr<HTTPAuthProvider> &auth_provider,
 	                                                    optional_ptr<KeyValueSecretReader> http_secret = nullptr);
-	//! Add the transport's own settings and reuse domain. Must not change the prepared fields.
+	//! Add the transport's own settings. Must not change the prepared fields.
 	DUCKDB_API virtual unique_ptr<HTTPParams> InitializePreparedParameters(Context &context,
 	                                                                       unique_ptr<HTTPParams> params);
 

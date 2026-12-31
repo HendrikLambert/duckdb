@@ -355,9 +355,11 @@ public:
 	}
 
 public:
-	void SetReuseDomain(idx_t reuse_domain) {
-		SetTransportReuseDomain(reuse_domain);
+	string GetTransportKey() const override {
+		return transport_key;
 	}
+
+	string transport_key;
 };
 
 class MockHTTPUtil : public HTTPUtil {
@@ -1269,20 +1271,19 @@ TEST_CASE("HTTP transport manager synchronous session API", "[http_transport_man
 		CHECK(provider->state->created == 2);
 	}
 
-	SECTION("transport reuse domains separate otherwise identical clients") {
+	SECTION("transport keys separate otherwise identical clients") {
 		auto provider = make_shared_ptr<MockHTTPUtil>(HTTPTransportReusePolicy::SHARED);
 		auto manager = HTTPTransportManagerTestHelper::Create(provider, 1);
 		auto session = HTTPTransportManagerTestHelper::CreateSession(*manager);
 		auto &params = session.Parameters().Cast<MockHTTPParams>();
-		params.SetReuseDomain(42);
-		auto clone = make_uniq<HTTPParams>(params);
-		CHECK(clone->GetTransportReuseDomain() == 42);
+		params.transport_key = "first";
+		auto clone = make_uniq<MockHTTPParams>(params);
 
 		REQUIRE(RunManagedRequest(session, params, "https://example.com/"));
 		REQUIRE(RunManagedRequest(session, *clone, "https://example.com/"));
 		CHECK(provider->state->created == 1);
 
-		params.SetReuseDomain(43);
+		params.transport_key = "second";
 		REQUIRE(RunManagedRequest(session, params, "https://example.com/"));
 		CHECK(provider->state->created == 2);
 		CHECK(provider->state->high_water == 1);
@@ -1301,7 +1302,6 @@ TEST_CASE("HTTP transport manager synchronous session API", "[http_transport_man
 		first_params.http_proxy_password = second_params.http_proxy_password = "password";
 		first_params.override_verify_ssl = second_params.override_verify_ssl = true;
 		first_params.verify_ssl = second_params.verify_ssl = true;
-		REQUIRE(first_params.GetTransportReuseDomain() == second_params.GetTransportReuseDomain());
 		REQUIRE(provider->state->can_reuse);
 		const string url = "https://example.com/";
 		REQUIRE(RunManagedRequest(first, first_params, url));
