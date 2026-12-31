@@ -11,6 +11,7 @@
 #include "duckdb/main/database.hpp"
 #include "duckdb/main/database_file_system.hpp"
 #include "duckdb/main/http/http_util.hpp"
+#include "duckdb/main/http/http_auth_provider.hpp"
 #include "duckdb/common/file_lookup_info.hpp"
 #include "duckdb/main/http/http_retry_budget.hpp"
 #include "duckdb/main/secret/secret.hpp"
@@ -47,6 +48,11 @@ HTTPHeaders::HTTPHeaders(DatabaseInstance &db) {
 }
 
 HTTPHeaders::~HTTPHeaders() = default;
+HTTPHeaders::HTTPHeaders(const HTTPHeaders &other) = default;
+HTTPHeaders &HTTPHeaders::operator=(const HTTPHeaders &other) = default;
+HTTPHeaders::HTTPHeaders(HTTPHeaders &&other) noexcept(std::is_nothrow_move_constructible<header_map_t>::value) =
+    default;
+HTTPHeaders &HTTPHeaders::operator=(HTTPHeaders &&other) noexcept = default;
 
 void HTTPHeaders::Insert(string key, string value) {
 	InsertIfAbsent(std::move(key), std::move(value));
@@ -579,6 +585,36 @@ static string GetRetryNote(const BaseRequest &request, HTTPRetryStopReason stop_
 	}
 }
 
+namespace {
+
+class HTTPAuthHeadersGuard {
+public:
+	HTTPAuthHeadersGuard(BaseRequest &request_p, bool enabled) : request(request_p) {
+		if (enabled) {
+			headers = request.headers;
+		}
+	}
+
+	// The destructor must not throw while restoring the headers.
+	static_assert(std::is_nothrow_move_assignable<HTTPHeaders::header_map_t>::value,
+	              "Moving HTTP headers must not throw");
+
+	~HTTPAuthHeadersGuard() {
+		if (headers) {
+			request.headers = std::move(*headers);
+		}
+	}
+
+	HTTPAuthHeadersGuard(const HTTPAuthHeadersGuard &) = delete;
+	HTTPAuthHeadersGuard &operator=(const HTTPAuthHeadersGuard &) = delete;
+
+private:
+	BaseRequest &request;
+	optional<HTTPHeaders> headers;
+};
+
+} // namespace
+
 // Core retries eligible methods and responses within the shared budget.
 // A coordinator-owned budget waits for the consumer's final outcome report.
 unique_ptr<HTTPResponse> HTTPUtil::ExecuteRequestWithRetry(const std::function<unique_ptr<HTTPResponse>()> &on_request,
@@ -597,13 +633,18 @@ unique_ptr<HTTPResponse> HTTPUtil::ExecuteRequestWithRetry(const std::function<u
 	const auto retries_before = retry_budget->RetriesUsed();
 	const auto stop_reason = retry_budget->Run(
 	    [&]() {
+		    HTTPAuthHeadersGuard auth_headers(request, params.auth_provider != nullptr);
 		    response.reset();
 		    request.ResetAttemptState();
 		    // Attempts are numbered per operation, so a re-send after a correction counts as the attempt it is, the
 		    // bound grows with such re-sends, which do not consume retries.
 		    const auto attempt = retry_budget->BeginAttempt();
 		    const bool single_attempt = !request.automatic_retries && !request.retry_budget;
-		    params.http_util.PrepareAttempt(request, attempt, single_attempt ? 1 : retry_budget->MaxAttempts());
+		    const auto max_attempts = single_attempt ? 1 : retry_budget->MaxAttempts();
+		    params.http_util.PrepareAttempt(request, attempt, max_attempts);
+		    if (params.auth_provider) {
+			    params.auth_provider->Authenticate(params.auth_state.get(), request, request.headers);
+		    }
 		    response = on_request();
 		    if (!response) {
 			    auto method = EnumUtil::ToString(request.type);
@@ -655,6 +696,43 @@ void HTTPUtil::ApplyErrorPolicy(const BaseRequest &request, const HTTPResponse &
 	throw IOException("%s error for HTTP %s to '%s'", response.GetDiagnostic(), method, request.url);
 }
 
+void HTTPParams::SetAuthentication(shared_ptr<HTTPAuthProvider> provider, shared_ptr<const HTTPAuthState> state) {
+	if (state && !provider) {
+		throw InvalidInputException("HTTP authentication state requires an auth provider");
+	}
+	// Destroy the old state before releasing its provider.
+	auto old_provider = std::move(auth_provider);
+	auto old_state = std::move(auth_state);
+	auth_provider = std::move(provider);
+	auth_state = std::move(state);
+}
+
+shared_ptr<HTTPAuthProvider> HTTPParams::GetAuthProvider() const {
+	return auth_provider;
+}
+
+optional_ptr<const HTTPAuthState> HTTPParams::GetAuthState() const {
+	return auth_state.get();
+}
+
+static void MergeExtraHeaders(unordered_map<string, string> &extra_headers, const Value &headers) {
+	if (headers.IsNull()) {
+		return;
+	}
+	if (headers.type().id() != LogicalTypeId::MAP) {
+		throw InvalidInputException("extra_http_headers must be a MAP(VARCHAR, VARCHAR), got \"%s\"",
+		                            headers.type().ToString());
+	}
+	for (const auto &entry : MapValue::GetChildren(headers)) {
+		const auto &key_value = StructValue::GetChildren(entry);
+		auto name = key_value[0].GetValue<string>();
+		if (key_value[1].IsNull()) {
+			throw InvalidInputException("extra_http_headers value for \"%s\" must not be NULL", name);
+		}
+		extra_headers[name] = key_value[1].GetValue<string>();
+	}
+}
+
 void HTTPParams::Initialize(Context &context) {
 	db = &context.GetDatabase();
 	auto http_proxy_setting = Settings::Get<HTTPProxySetting>(db->config);
@@ -679,6 +757,33 @@ void HTTPParams::Initialize(Context &context) {
 	context.TryGetCurrentSetting(HTTPRetriesSetting::Name, retries);
 	context.TryGetCurrentSetting(HTTPRetryWaitMsSetting::Name, retry_wait_ms);
 	context.TryGetCurrentSetting(HTTPRetryBackoffSetting::Name, retry_backoff);
+	context.TryGetCurrentSetting("http_timeout", timeout);
+	context.TryGetCurrentSetting("http_keep_alive", keep_alive);
+
+	Value headers;
+	if (context.TryGetCurrentSetting("extra_http_headers", headers)) {
+		MergeExtraHeaders(extra_headers, headers);
+	}
+}
+
+void HTTPParams::ApplyHTTPOptions(KeyValueSecretReader &secret) {
+	string proxy;
+	if (secret.TryGetSecretKey<string>("http_proxy", proxy) && !proxy.empty()) {
+		idx_t port;
+		string host;
+		HTTPUtil::ParseHTTPProxyHost(proxy, host, port);
+		http_proxy = host;
+		http_proxy_port = port;
+	}
+	override_verify_ssl = secret.TryGetSecretKey<bool>("verify_ssl", verify_ssl);
+	// Empty credentials replace the configured ones.
+	secret.TryGetSecretKey<string>("http_proxy_username", http_proxy_username);
+	secret.TryGetSecretKey<string>("http_proxy_password", http_proxy_password);
+
+	Value headers;
+	if (secret.TryGetSecretKey("extra_http_headers", headers)) {
+		MergeExtraHeaders(extra_headers, headers);
+	}
 }
 
 unique_ptr<HTTPParams> HTTPUtil::InitializeParameters(DatabaseInstance &db, const string &url) {
@@ -692,13 +797,35 @@ unique_ptr<HTTPParams> HTTPUtil::InitializeParameters(ClientContext &context, co
 }
 
 unique_ptr<HTTPParams> HTTPUtil::InitializeParameters(Context &context, optional_ptr<FileLookupInfo> info) {
+	// Must not look up secrets, that locks the secret manager's settings.
 	auto result = make_uniq<HTTPParams>(*this);
 	result->Initialize(context);
 	return result;
 }
 
-unique_ptr<HTTPParams> HTTPUtil::InitializeParameters(Context &context, KeyValueSecretReader &secret) {
-	throw NotImplementedException("HTTP provider does not support preselected secrets");
+unique_ptr<HTTPParams> HTTPUtil::PrepareParameters(Context &context, optional_ptr<FileLookupInfo> info,
+                                                   const shared_ptr<HTTPAuthProvider> &auth_provider,
+                                                   optional_ptr<KeyValueSecretReader> http_secret) {
+	auto result = make_uniq<HTTPParams>(*this);
+	result->Initialize(context);
+
+	PreparedHTTPAuth auth;
+	if (auth_provider) {
+		auth = auth_provider->Prepare(context, info);
+	}
+	if (!http_secret) {
+		if (!auth.http_options) {
+			auth.http_options = ResolveSecret(context, info);
+		}
+		http_secret = auth.http_options.get();
+	}
+	result->ApplyHTTPOptions(*http_secret);
+	result->SetAuthentication(auth_provider, std::move(auth.state));
+	return InitializePreparedParameters(context, std::move(result));
+}
+
+unique_ptr<HTTPParams> HTTPUtil::InitializePreparedParameters(Context &, unique_ptr<HTTPParams>) {
+	throw NotImplementedException("HTTP provider '%s' does not support prepared HTTP parameters", GetName());
 }
 
 unique_ptr<KeyValueSecretReader> HTTPUtil::ResolveSecret(Context &context, optional_ptr<FileLookupInfo> info) {

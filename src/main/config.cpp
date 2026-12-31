@@ -943,6 +943,14 @@ void DBConfig::SetHTTPUtil(const shared_ptr<HTTPUtil> &new_http_util) {
 	http_transport_manager->SetHTTPUtil(new_http_util);
 }
 
+void DBConfig::SetHTTPAuthProvider(const shared_ptr<HTTPAuthProvider> &provider) {
+	http_transport_manager->SetHTTPAuthProvider(provider);
+}
+
+shared_ptr<HTTPAuthProvider> DBConfig::GetHTTPAuthProvider() const {
+	return http_transport_manager->GetHTTPAuthProvider();
+}
+
 void DBConfig::SetExternalExtensionProvider(const shared_ptr<ExternalExtensionProvider> &new_provider) {
 	if (!new_provider) {
 		throw InvalidInputException("External extension provider cannot be null");

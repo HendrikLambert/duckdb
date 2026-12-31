@@ -65,6 +65,7 @@ class SecretManager;
 class CompressionInfo;
 class EncryptionUtil;
 class HTTPTransportManager;
+class HTTPAuthProvider;
 class HTTPUtil;
 class DatabaseFilePathManager;
 class ExtensionCallbackManager;
@@ -372,6 +373,9 @@ public:
 
 	void SetHTTPUtil(const shared_ptr<HTTPUtil> &new_http_util);
 	HTTPUtil &GetHTTPUtil() const;
+	//! Only affects new sessions, nullptr means no auth provider.
+	DUCKDB_API void SetHTTPAuthProvider(const shared_ptr<HTTPAuthProvider> &provider);
+	DUCKDB_API shared_ptr<HTTPAuthProvider> GetHTTPAuthProvider() const;
 	//! Replace how external extensions are installed and loaded, before the database runs queries
 	DUCKDB_API void SetExternalExtensionProvider(const shared_ptr<ExternalExtensionProvider> &new_provider);
 	//! Returns a copy of the forced variant shredding type (INVALID if unset), safe to call while it is being modified

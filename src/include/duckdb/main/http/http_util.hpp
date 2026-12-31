@@ -19,11 +19,14 @@
 #include "duckdb/main/http/http_retry_budget.hpp"
 #include <exception>
 #include <functional>
+#include <type_traits>
 
 namespace duckdb {
 class DatabaseInstance;
 class Logger;
 class HTTPUtil;
+class HTTPAuthProvider;
+class HTTPAuthState;
 class HTTPRetryBudget;
 class HTTPTransportManager;
 class HTTPTransportManagerState;
@@ -72,6 +75,11 @@ struct HTTPParams {
 
 public:
 	void Initialize(Context &context);
+	//! Apply the proxy, TLS verification and extra header options of a secret over the current values.
+	DUCKDB_API void ApplyHTTPOptions(KeyValueSecretReader &secret);
+	DUCKDB_API void SetAuthentication(shared_ptr<HTTPAuthProvider> provider, shared_ptr<const HTTPAuthState> state);
+	DUCKDB_API shared_ptr<HTTPAuthProvider> GetAuthProvider() const;
+	DUCKDB_API optional_ptr<const HTTPAuthState> GetAuthState() const;
 	DUCKDB_API idx_t GetTransportReuseDomain() const;
 	//! Require server certificate verification for the requests made with these parameters, whatever the settings and
 	//! secrets they were initialized from said. The provider recaptures its connection-reuse domain from the new values
@@ -108,6 +116,9 @@ private:
 	idx_t transport_session_id = DConstants::INVALID_INDEX;
 	//! Provider-issued identity for transport-compatible parameters.
 	idx_t transport_reuse_domain = 0;
+	//! Must outlive auth_state, so it is declared first.
+	shared_ptr<HTTPAuthProvider> auth_provider;
+	shared_ptr<const HTTPAuthState> auth_state;
 };
 
 struct SignatureV4Params {
@@ -145,6 +156,11 @@ public:
 	explicit HTTPHeaders(DatabaseInstance &db);
 	// Out-of-line so the symbol is emitted/exported for loadable (WASM side-module) extensions.
 	DUCKDB_API ~HTTPHeaders();
+	DUCKDB_API HTTPHeaders(const HTTPHeaders &other);
+	DUCKDB_API HTTPHeaders &operator=(const HTTPHeaders &other);
+	// Some standard libraries allocate when moving a map.
+	DUCKDB_API HTTPHeaders(HTTPHeaders &&other) noexcept(std::is_nothrow_move_constructible<header_map_t>::value);
+	DUCKDB_API HTTPHeaders &operator=(HTTPHeaders &&other) noexcept;
 
 	//! Insert only if the name is absent.
 	void InsertIfAbsent(string key, string value);
@@ -541,8 +557,14 @@ public:
 	virtual unique_ptr<HTTPParams> InitializeParameters(DatabaseInstance &db, const string &path);
 	virtual unique_ptr<HTTPParams> InitializeParameters(ClientContext &context, const string &path);
 	virtual unique_ptr<HTTPParams> InitializeParameters(Context &context, optional_ptr<FileLookupInfo> info);
-	//! Initialize with an already-resolved secret, without performing another lookup.
-	DUCKDB_API virtual unique_ptr<HTTPParams> InitializeParameters(Context &context, KeyValueSecretReader &secret);
+	//! Initialize from the settings, an optional auth provider and the secret with the HTTP options.
+	//! The options come from http_secret, else the provider's choice, else the best `http` secret.
+	DUCKDB_API unique_ptr<HTTPParams> PrepareParameters(Context &context, optional_ptr<FileLookupInfo> info,
+	                                                    const shared_ptr<HTTPAuthProvider> &auth_provider,
+	                                                    optional_ptr<KeyValueSecretReader> http_secret = nullptr);
+	//! Add the transport's own settings and reuse domain. Must not change the prepared fields.
+	DUCKDB_API virtual unique_ptr<HTTPParams> InitializePreparedParameters(Context &context,
+	                                                                       unique_ptr<HTTPParams> params);
 
 	//! Resolve an HTTP secret, honoring a named secret's scope and type. Null info uses an empty lookup path.
 	DUCKDB_API static unique_ptr<KeyValueSecretReader> ResolveSecret(Context &context,

@@ -13,6 +13,7 @@
 namespace duckdb {
 
 struct DBConfig;
+class HTTPAuthProvider;
 struct HTTPTransportManagerTestHelper;
 
 //! Owns provider publication and bounded HTTP clients for one DatabaseInstance.
@@ -69,8 +70,11 @@ public:
 	DUCKDB_API Session CreateSession(DatabaseInstance &db, const string &path) DUCKDB_EXCLUDES(lock);
 	DUCKDB_API Session CreateSession(ClientContext &context, const string &path) DUCKDB_EXCLUDES(lock);
 	DUCKDB_API Session CreateSession(Context &context, optional_ptr<FileLookupInfo> info) DUCKDB_EXCLUDES(lock);
-	//! Use the caller's selection, including a reader with no matching secret. Do not fall back to lookup.
-	DUCKDB_API Session CreateSession(Context &context, KeyValueSecretReader &secret) DUCKDB_EXCLUDES(lock);
+	//! Use this auth provider, not the default. Null means no credentials, HTTP options still apply.
+	//! They come from http_secret if set, where a reader without a match means no secret.
+	DUCKDB_API Session CreateSession(Context &context, optional_ptr<FileLookupInfo> info,
+	                                 const shared_ptr<HTTPAuthProvider> &auth_provider,
+	                                 optional_ptr<KeyValueSecretReader> http_secret = nullptr) DUCKDB_EXCLUDES(lock);
 
 private:
 	using ClientKey = HTTPClientPool::ClientKey;
@@ -115,6 +119,7 @@ private:
 	struct SessionReservation {
 		//! Provider publication captured for the new session.
 		optional_ptr<HTTPTransportManagerState> state;
+		shared_ptr<HTTPAuthProvider> auth_provider;
 		//! Unique non-recycled identity reserved for the new session.
 		idx_t session_id = DConstants::INVALID_INDEX;
 	};
@@ -133,10 +138,14 @@ private:
 	static bool AdvanceConnectionEpoch(uint64_t &connection_epoch, bool &reuse_poisoned) noexcept;
 	void SetHTTPUtil(const shared_ptr<HTTPUtil> &new_http_util) DUCKDB_EXCLUDES(lock);
 	HTTPUtil &GetHTTPUtil() const DUCKDB_EXCLUDES(lock);
+	void SetHTTPAuthProvider(const shared_ptr<HTTPAuthProvider> &provider) DUCKDB_EXCLUDES(lock);
+	shared_ptr<HTTPAuthProvider> GetHTTPAuthProvider() const DUCKDB_EXCLUDES(lock);
 
 	//! Session lifecycle helpers.
 	void ValidateDatabase(DatabaseInstance &db) const;
 	SessionReservation ReserveSession() DUCKDB_EXCLUDES(lock);
+	Session PrepareSession(SessionReservation reservation, Context &context, optional_ptr<FileLookupInfo> info,
+	                       optional_ptr<KeyValueSecretReader> http_secret = nullptr) DUCKDB_EXCLUDES(lock);
 	Session FinishSession(SessionReservation reservation, unique_ptr<HTTPParams> params) DUCKDB_EXCLUDES(lock);
 	void DestroySession(idx_t session_id) noexcept DUCKDB_EXCLUDES(lock);
 	void Invalidate(optional_ptr<HTTPTransportManagerState> state) noexcept DUCKDB_EXCLUDES(lock);
@@ -166,6 +175,7 @@ private:
 	mutable annotated_mutex lock;
 	//! Retained provider publications indexed by provider epoch.
 	vector<unique_ptr<HTTPTransportManagerState>> providers DUCKDB_GUARDED_BY(lock);
+	shared_ptr<HTTPAuthProvider> auth_provider DUCKDB_GUARDED_BY(lock);
 	//! Client storage, admission and reservation accounting under the manager lock.
 	HTTPClientPool clients DUCKDB_GUARDED_BY(lock);
 	//! Provider epoch selected for new sessions.

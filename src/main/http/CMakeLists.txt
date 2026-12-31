@@ -1,6 +1,7 @@
 add_library_unity(
   duckdb_common_http
   OBJECT
+  http_auth_provider.cpp
   http_client_pool.cpp
   http_retry_budget.cpp
   http_transport_config.cpp

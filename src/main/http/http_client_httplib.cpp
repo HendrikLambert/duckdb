@@ -143,6 +143,10 @@ public:
 		return "Built-In";
 	}
 
+	unique_ptr<HTTPParams> InitializePreparedParameters(Context &, unique_ptr<HTTPParams> params) override {
+		return params;
+	}
+
 	unique_ptr<HTTPClient> InitializeClient(HTTPParams &http_params, const string &proto_host_port) override {
 		return make_uniq<HTTPLibClient>(http_params, proto_host_port);
 	}

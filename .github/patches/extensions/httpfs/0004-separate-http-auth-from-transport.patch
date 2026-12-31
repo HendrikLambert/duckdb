@@ -1,0 +1,1659 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index cd50fb9..a353cd7 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -1,4 +1,5 @@
+-set(HTTPFS_SOURCES hffs.cpp create_secret_functions.cpp httpfs_extension.cpp)
++set(HTTPFS_SOURCES hffs.cpp hf_auth_provider.cpp create_secret_functions.cpp
++                   httpfs_extension.cpp)
+ if(NOT EMSCRIPTEN)
+   list(APPEND HTTPFS_SOURCES crypto.cpp)
+ endif()
+diff --git a/src/hf_auth_provider.cpp b/src/hf_auth_provider.cpp
+new file mode 100644
+index 0000000..e29d7dc
+--- /dev/null
++++ b/src/hf_auth_provider.cpp
+@@ -0,0 +1,24 @@
++#include "hf_auth_provider.hpp"
++
++#include "duckdb/common/file_lookup_info.hpp"
++#include "duckdb/main/http/http_util.hpp"
++
++namespace duckdb {
++
++string HFAuthProvider::GetName() const {
++	return "HuggingFace";
++}
++
++PreparedHTTPAuth HFAuthProvider::Prepare(Context &context, optional_ptr<FileLookupInfo> info) {
++	PreparedHTTPAuth result;
++	result.http_options = HTTPUtil::ResolveSecret(context, info);
++	if (info) {
++		result.state = TryLookupToken(context, info->file.path, "huggingface");
++	}
++	if (!result.state) {
++		result.state = ReadBearerToken(*result.http_options);
++	}
++	return result;
++}
++
++} // namespace duckdb
+diff --git a/src/hffs.cpp b/src/hffs.cpp
+index c2fa120..ebc728c 100644
+--- a/src/hffs.cpp
++++ b/src/hffs.cpp
+@@ -1,11 +1,11 @@
+ #include "hffs.hpp"
++#include "hf_auth_provider.hpp"
+ 
+ #include "duckdb/common/exception/http_exception.hpp"
+ #include "duckdb/common/file_lookup_info.hpp"
+ #include "duckdb/main/context.hpp"
+ #include "duckdb/main/database.hpp"
+ #include "duckdb/common/path.hpp"
+-#include "duckdb/main/secret/secret_manager.hpp"
+ #include "duckdb/function/scalar/string_common.hpp"
+ 
+ #include <string>
+@@ -238,10 +238,10 @@ vector<OpenFileInfo> HuggingFaceFileSystem::Glob(Context &context, const string
+ 
+ 	FileLookupInfo info;
+ 	info.file.path = path;
+-	auto request_session = HTTPRequestSession::Create(context, info);
++	auto request_session = HTTPRequestSession::Create(context, info, make_shared_ptr<HFAuthProvider>());
+ 	auto captured = request_session->Capture();
+ 	auto http_params = captured.snapshot->Params();
+-	SetParams(http_params, path, context);
++	SetParams(http_params, path);
+ 	request_session->TryPublish(captured.snapshot,
+ 	                            make_shared_ptr<HTTPRequestSnapshot>(http_params, captured.snapshot->FileOptions()));
+ 	ParsedHFUrl curr_hf_path = parsed_glob_url;
+@@ -298,26 +298,19 @@ unique_ptr<HTTPFileHandle> HuggingFaceFileSystem::CreateHandle(const OpenFileInf
+ 	FileLookupInfo info;
+ 	info.file.path = file.path;
+ 
+-	auto request_session = HTTPRequestSession::Create(context, info);
++	auto request_session = HTTPRequestSession::Create(context, info, make_shared_ptr<HFAuthProvider>());
+ 	auto captured = request_session->Capture();
+ 	auto params = captured.snapshot->Params();
+-	SetParams(params, file.path, context);
++	SetParams(params, file.path);
+ 	request_session->TryPublish(captured.snapshot,
+ 	                            make_shared_ptr<HTTPRequestSnapshot>(params, captured.snapshot->FileOptions()));
+ 
+ 	return make_uniq<HFFileHandle>(*this, std::move(parsed_url), file, flags, std::move(request_session));
+ }
+ 
+-void HuggingFaceFileSystem::SetParams(HTTPFSParams &params, const string &path, Context &context) {
++void HuggingFaceFileSystem::SetParams(HTTPFSParams &params, const string &path) {
+ 	// the file access settings apply to the hf path, not to the HTTP url it is sent to
+ 	params.access_path = path;
+-	auto &secret_manager = context.GetDatabase().GetSecretManager();
+-	auto transaction = context.GetSystemCatalogTransaction();
+-	auto secret_match = secret_manager.LookupSecret(transaction, path, "huggingface");
+-	if (secret_match.HasMatch()) {
+-		const auto &kv_secret = secret_match.secret_entry->secret->Cast<KeyValueSecret>();
+-		params.bearer_token = kv_secret.TryGetValue("token", true).ToString();
+-	}
+ }
+ 
+ static void ThrowParseError(const string &url) {
+diff --git a/src/http/CMakeLists.txt b/src/http/CMakeLists.txt
+index 80a66e0..17eb2c8 100644
+--- a/src/http/CMakeLists.txt
++++ b/src/http/CMakeLists.txt
+@@ -1,6 +1,7 @@
+ target_sources(
+   httpfs_library
+   PRIVATE httpfs.cpp
++          http_auth_provider.cpp
+           httpfs_transport.cpp
+           httpfs_certificates.cpp
+           http_request.cpp
+diff --git a/src/http/http_auth_provider.cpp b/src/http/http_auth_provider.cpp
+new file mode 100644
+index 0000000..40550ee
+--- /dev/null
++++ b/src/http/http_auth_provider.cpp
+@@ -0,0 +1,79 @@
++#include "http/http_auth_provider.hpp"
++
++#include "duckdb/common/file_lookup_info.hpp"
++#include "duckdb/main/context.hpp"
++#include "duckdb/main/database.hpp"
++#include "duckdb/main/http/http_util.hpp"
++#include "duckdb/main/secret/secret_manager.hpp"
++
++namespace duckdb {
++
++namespace {
++
++class HTTPFSAuthState : public HTTPAuthState {
++public:
++	explicit HTTPFSAuthState(const string &token) : bearer_token(token) {
++	}
++
++public:
++	const string bearer_token;
++};
++
++} // namespace
++
++string HTTPFSAuthProvider::GetName() const {
++	return "HTTPFS";
++}
++
++shared_ptr<const HTTPAuthState> HTTPFSAuthProvider::TryLookupToken(Context &context, const string &path,
++                                                                   const string &type) {
++	auto &secret_manager = context.GetDatabase().GetSecretManager();
++	auto match = secret_manager.LookupSecret(context.GetSystemCatalogTransaction(), path, type);
++	if (!match.HasMatch()) {
++		return nullptr;
++	}
++	auto token = match.GetSecret().Cast<KeyValueSecret>().TryGetValue("token", true);
++	return make_shared_ptr<HTTPFSAuthState>(token.GetValue<string>());
++}
++
++shared_ptr<const HTTPAuthState> HTTPFSAuthProvider::ReadBearerToken(KeyValueSecretReader &secret) {
++	string token;
++	secret.TryGetSecretKey<string>("bearer_token", token);
++	return make_shared_ptr<HTTPFSAuthState>(token);
++}
++
++PreparedHTTPAuth HTTPFSAuthProvider::Prepare(Context &context, optional_ptr<FileLookupInfo> info) {
++	PreparedHTTPAuth result;
++	result.http_options = HTTPUtil::ResolveSecret(context, info);
++	string secret_name;
++	if (info && !(info->file.extended_info && info->file.extended_info->TryGetSecretName(secret_name))) {
++		result.state = TryLookupToken(context, info->file.path, "bearer");
++	}
++	if (!result.state) {
++		result.state = ReadBearerToken(*result.http_options);
++	}
++	return result;
++}
++
++void HTTPFSAuthProvider::Authenticate(optional_ptr<const HTTPAuthState> state, const BaseRequest &,
++                                      HTTPHeaders &headers) {
++	auto httpfs_state = dynamic_cast<const HTTPFSAuthState *>(state.get());
++	if (httpfs_state && !httpfs_state->bearer_token.empty()) {
++		headers.InsertIfAbsent("Authorization", "Bearer " + httpfs_state->bearer_token);
++	}
++}
++
++string HTTPFSAuthProvider::GetBearerToken(const HTTPParams &params) {
++	auto state = dynamic_cast<const HTTPFSAuthState *>(params.GetAuthState().get());
++	return state ? state->bearer_token : string();
++}
++
++void HTTPFSAuthProvider::SetBearerToken(HTTPParams &params, const string &token) {
++	auto provider = params.GetAuthProvider();
++	if (!dynamic_cast<HTTPFSAuthProvider *>(provider.get())) {
++		throw InvalidInputException("HTTPFS bearer state requires an HTTPFS auth provider");
++	}
++	params.SetAuthentication(std::move(provider), make_shared_ptr<HTTPFSAuthState>(token));
++}
++
++} // namespace duckdb
+diff --git a/src/http/http_request_session.cpp b/src/http/http_request_session.cpp
+index 3d6528c..badd296 100644
+--- a/src/http/http_request_session.cpp
++++ b/src/http/http_request_session.cpp
+@@ -3,6 +3,8 @@
+ #include "duckdb/common/file_lookup_info.hpp"
+ #include "duckdb/main/context.hpp"
+ #include "duckdb/main/config.hpp"
++#include "duckdb/main/database.hpp"
++#include "duckdb/main/secret/secret.hpp"
+ #include "duckdb/main/settings.hpp"
+ #include "http/http_state.hpp"
+ 
+@@ -66,8 +68,18 @@ HTTPRequestSession::HTTPRequestSession(HTTPTransportManager::Session transport_s
+ }
+ 
+ shared_ptr<HTTPRequestSession> HTTPRequestSession::Create(Context &context, optional_ptr<FileLookupInfo> info) {
+-	auto transport_session =
+-	    DBConfig::GetConfig(context.GetDatabase()).GetHTTPTransportManager().CreateSession(context, info);
++	auto &manager = DBConfig::GetConfig(context.GetDatabase()).GetHTTPTransportManager();
++	return Create(context, manager.CreateSession(context, info));
++}
++
++shared_ptr<HTTPRequestSession> HTTPRequestSession::Create(Context &context, optional_ptr<FileLookupInfo> info,
++                                                          const shared_ptr<HTTPAuthProvider> &auth_provider) {
++	auto &manager = DBConfig::GetConfig(context.GetDatabase()).GetHTTPTransportManager();
++	return Create(context, manager.CreateSession(context, info, auth_provider));
++}
++
++shared_ptr<HTTPRequestSession> HTTPRequestSession::Create(Context &context,
++                                                          HTTPTransportManager::Session transport_session) {
+ 	HTTPFileOptions file_options;
+ 	file_options.Initialize(context);
+ 	auto snapshot =
+diff --git a/src/http/http_settings.cpp b/src/http/http_settings.cpp
+index 10ad98b..92bb0c8 100644
+--- a/src/http/http_settings.cpp
++++ b/src/http/http_settings.cpp
+@@ -1,4 +1,5 @@
+ #include "http/http_settings.hpp"
++#include "http/http_auth_provider.hpp"
+ #include "duckdb/common/file_system.hpp"
+ 
+ #include "http/httpfs_client.hpp"
+@@ -168,6 +169,9 @@ void HTTPSettings::Register(DBConfig &config) {
+ 
+ void HTTPSettings::Initialize(DatabaseInstance &db) {
+ 	auto &config = DBConfig::GetConfig(db);
++	if (!config.GetHTTPAuthProvider()) {
++		config.SetHTTPAuthProvider(make_shared_ptr<HTTPFSAuthProvider>());
++	}
+ 	auto &http_util = config.GetHTTPUtil();
+ 	if (http_util.GetName() == "HTTPFS-Wasm") {
+ 		return;
+diff --git a/src/http/httpfs.cpp b/src/http/httpfs.cpp
+index e5595d2..ff7c4e2 100644
+--- a/src/http/httpfs.cpp
++++ b/src/http/httpfs.cpp
+@@ -1,5 +1,4 @@
+ #include "http/httpfs.hpp"
+-#include "s3/s3_provider.hpp"
+ #include "duckdb/logging/logger.hpp"
+ #include "duckdb/logging/log_manager.hpp"
+ 
+@@ -22,7 +21,6 @@
+ #include "duckdb/logging/file_system_logger.hpp"
+ #include "duckdb/main/client_context.hpp"
+ #include "duckdb/main/database.hpp"
+-#include "duckdb/main/secret/secret_manager.hpp"
+ #include "duckdb/storage/external_file_cache/external_file_cache_util.hpp"
+ #include "http/http_state.hpp"
+ 
+@@ -51,137 +49,21 @@ void HTTPFSUtil::PrepareAttempt(BaseRequest &request, idx_t attempt, idx_t max_a
+ 	                                           StringUtil::Format("attempt %llu/%llu", attempt, max_attempts)));
+ }
+ 
+-struct HTTPParametersInitializer {
+-private:
+-	HTTPParametersInitializer(HTTPUtil &http_util, Context &context_p, optional_ptr<FileLookupInfo> info_p)
+-	    : context(context_p), info(info_p), result(make_uniq<HTTPFSParams>(http_util)) {
+-	}
+-
+-public:
+-	static unique_ptr<HTTPFSParams> Create(HTTPUtil &http_util, Context &context, optional_ptr<FileLookupInfo> info) {
+-		HTTPParametersInitializer initializer(http_util, context, info);
+-		return initializer.Initialize();
+-	}
+-
+-private:
+-	unique_ptr<HTTPFSParams> Initialize() {
+-		result->Initialize(context);
+-		result->state = HTTPState::TryGetState(context);
+-		ReadSettings();
+-		SetUserAgent();
+-		auto settings_reader = CreateSettingsReader();
+-		ReadSecrets(*settings_reader);
+-		return std::move(result);
+-	}
+-
+-	void ReadSettings() {
+-		context.TryGetCurrentSetting("http_timeout", result->timeout);
+-		context.TryGetCurrentSetting("http_keep_alive", result->keep_alive);
+-		context.TryGetCurrentSetting("enable_curl_server_cert_verification",
+-		                             result->enable_curl_server_cert_verification);
+-		context.TryGetCurrentSetting("enable_server_cert_verification", result->enable_server_cert_verification);
+-		context.TryGetCurrentSetting("ca_cert_file", result->ca_cert_file);
+-		// The base set of headers for every request - a matching secret merges over these per key
+-		Value extra_http_headers;
+-		if (TryGetSetting("extra_http_headers", extra_http_headers)) {
+-			MergeExtraHeaders(extra_http_headers);
+-		}
+-	}
+-
+-	SettingLookupResult TryGetSetting(const Identifier &key, Value &value) {
+-		if (info) {
+-			return context.TryGetCurrentSetting(key, value);
+-		}
+-		return context.TryGetCurrentSetting(key, value);
+-	}
+-
+-	void MergeExtraHeaders(const Value &headers) {
+-		if (headers.IsNull()) {
+-			return;
+-		}
+-		if (headers.type().id() != LogicalTypeId::MAP) {
+-			throw InvalidInputException("extra_http_headers must be a MAP(VARCHAR, VARCHAR), got \"%s\"",
+-			                            headers.type().ToString());
+-		}
+-		for (const auto &child : MapValue::GetChildren(headers)) {
+-			auto key_value = StructValue::GetChildren(child);
+-			if (key_value[1].IsNull()) {
+-				throw InvalidInputException("extra_http_headers value for \"%s\" must not be NULL",
+-				                            key_value[0].GetValue<string>());
+-			}
+-			result->extra_headers[key_value[0].GetValue<string>()] = key_value[1].GetValue<string>();
+-		}
+-	}
+-
+-	void SetUserAgent() {
+-		auto db = &context.GetDatabase();
+-		if (db) {
+-			result->user_agent = StringUtil::Format("%s %s", db->config.UserAgent(), DuckDB::SourceID());
+-		}
+-	}
+-
+-	bool IsS3Path() {
+-		if (!info) {
+-			return false;
+-		}
+-		auto db = &context.GetDatabase();
+-		auto aliases = db ? S3UrlScheme::GetAliasPrefixes(db->config) : vector<string>();
+-		return S3UrlScheme::TryMatch(info->file.path, aliases).has_value();
+-	}
+-
+-	unique_ptr<KeyValueSecretReader> CreateSettingsReader() {
+-		if (IsS3Path()) {
+-			auto provider_secret_types = S3SecretConfig::SecretTypes();
+-			vector<const char *> s3_secret_types(provider_secret_types.begin(), provider_secret_types.end());
+-			s3_secret_types.push_back("http");
+-			idx_t secret_type_count = s3_secret_types.size();
+-			Value merge_http_secret_into_s3_request;
+-			context.TryGetCurrentSetting("merge_http_secret_into_s3_request", merge_http_secret_into_s3_request);
+-			if (!merge_http_secret_into_s3_request.IsNull() && !merge_http_secret_into_s3_request.GetValue<bool>()) {
+-				secret_type_count = provider_secret_types.size();
+-			}
+-			return make_uniq<KeyValueSecretReader>(context, info, s3_secret_types.data(), secret_type_count);
+-		}
+-		return make_uniq<KeyValueSecretReader>(context, info, "http");
+-	}
+-
+-	void ReadSecrets(KeyValueSecretReader &settings_reader) {
+-		string proxy_setting;
+-		if (settings_reader.TryGetSecretKey<string>("http_proxy", proxy_setting) && !proxy_setting.empty()) {
+-			idx_t port;
+-			string host;
+-			HTTPUtil::ParseHTTPProxyHost(proxy_setting, host, port);
+-			result->http_proxy = host;
+-			result->http_proxy_port = port;
+-		}
+-		result->override_verify_ssl = settings_reader.TryGetSecretKey<bool>("verify_ssl", result->verify_ssl);
+-		settings_reader.TryGetSecretKey<string>("http_proxy_username", result->http_proxy_username);
+-		settings_reader.TryGetSecretKey<string>("http_proxy_password", result->http_proxy_password);
+-		settings_reader.TryGetSecretKey<string>("bearer_token", result->bearer_token);
+-
+-		Value extra_headers;
+-		if (settings_reader.TryGetSecretKey("extra_http_headers", extra_headers)) {
+-			MergeExtraHeaders(extra_headers);
+-		}
+-	}
+-
+-private:
+-	Context &context;
+-	optional_ptr<FileLookupInfo> info;
+-	unique_ptr<HTTPFSParams> result;
+-};
+-
+-unique_ptr<HTTPParams> HTTPFSUtil::InitializeParameters(Context &context, optional_ptr<FileLookupInfo> info) {
+-	auto result = InitializeRawParameters(*this, context, info);
++unique_ptr<HTTPParams> HTTPFSUtil::InitializePreparedParameters(Context &context, unique_ptr<HTTPParams> params) {
++	auto result = make_uniq<HTTPFSParams>(*params);
++	result->state = HTTPState::TryGetState(context);
++	context.TryGetCurrentSetting("enable_curl_server_cert_verification", result->enable_curl_server_cert_verification);
++	context.TryGetCurrentSetting("enable_server_cert_verification", result->enable_server_cert_verification);
++	context.TryGetCurrentSetting("ca_cert_file", result->ca_cert_file);
++	result->user_agent = StringUtil::Format("%s %s", context.GetDatabase().config.UserAgent(), DuckDB::SourceID());
+ 	result->RefreshTransportReuseDomain();
+ 	// Explicit move: returning the derived type as the base type relies on the implicit move rules of C++20 (P1825),
+ 	// which GCC 12 does not apply in C++17 mode
+ 	return std::move(result);
+ }
+ 
+-unique_ptr<HTTPFSParams> HTTPFSUtil::InitializeRawParameters(HTTPFSUtil &http_util, Context &context,
+-                                                             optional_ptr<FileLookupInfo> info) {
+-	return HTTPParametersInitializer::Create(http_util, context, info);
++unique_ptr<HTTPParams> HTTPFSUtil::InitializeParameters(Context &context, optional_ptr<FileLookupInfo> info) {
++	return PrepareParameters(context, info, context.GetDatabase().config.GetHTTPAuthProvider());
+ }
+ 
+ unique_ptr<HTTPParams> HTTPFSParams::Clone() const {
+@@ -278,22 +160,6 @@ unique_ptr<HTTPFileHandle> HTTPFileSystem::CreateHandle(const OpenFileInfo &file
+ 	FileLookupInfo info(file);
+ 
+ 	auto request_session = HTTPRequestSession::Create(context, info);
+-
+-	auto &secret_manager = context.GetDatabase().GetSecretManager();
+-	auto transaction = context.GetSystemCatalogTransaction();
+-	string secret_name;
+-	if (!(file.extended_info && file.extended_info->TryGetSecretName(secret_name))) {
+-		auto secret_match = secret_manager.LookupSecret(transaction, file.path, "bearer");
+-
+-		if (secret_match.HasMatch()) {
+-			const auto &kv_secret = secret_match.secret_entry->secret->Cast<KeyValueSecret>();
+-			auto captured = request_session->Capture();
+-			auto httpfs_params = captured.snapshot->Params();
+-			httpfs_params.bearer_token = kv_secret.TryGetValue("token", true).ToString();
+-			request_session->TryPublish(captured.snapshot, make_shared_ptr<HTTPRequestSnapshot>(
+-			                                                   httpfs_params, captured.snapshot->FileOptions()));
+-		}
+-	}
+ 	return make_uniq<HTTPFileHandle>(*this, file, flags, std::move(request_session));
+ }
+ 
+diff --git a/src/http/httpfs_curl_client.cpp b/src/http/httpfs_curl_client.cpp
+index f4bab24..f714f35 100644
+--- a/src/http/httpfs_curl_client.cpp
++++ b/src/http/httpfs_curl_client.cpp
+@@ -269,7 +269,7 @@ private:
+ 			client.state = params.state;
+ 			InitializeHandle(client, params);
+ 			client.request_info = make_uniq<RequestInfo>();
+-			ConfigureCredentials(client, params);
++			ConfigureCertificateBundle(client);
+ 			ConfigureConnection(client, params);
+ 			ConfigureTimeoutsAndCallbacks(client, params);
+ 			ConfigureProxy(client, params);
+@@ -284,6 +284,7 @@ private:
+ 			}
+ 			HTTPFSCurlClient::InitCurlGlobal();
+ 			client.curl = make_uniq<CURLHandle>(params.ca_cert_file.empty());
++			client.curl->SetOption(CURLOPT_HTTPAUTH, CURLAUTH_NONE);
+ 			client.transport_reuse_domain = reuse_domain;
+ 			client.ca_cert_bundle.reset();
+ 			if (!params.VerifyServerCertificate()) {
+@@ -302,14 +303,7 @@ private:
+ 			}
+ 		}
+ 
+-		static void ConfigureCredentials(HTTPFSCurlClient &client, const HTTPFSParams &params) {
+-			if (params.bearer_token.empty()) {
+-				client.curl->SetOption(CURLOPT_XOAUTH2_BEARER, nullptr);
+-				client.curl->SetOption(CURLOPT_HTTPAUTH, CURLAUTH_NONE);
+-			} else {
+-				client.curl->SetOption(CURLOPT_XOAUTH2_BEARER, params.bearer_token.c_str());
+-				client.curl->SetOption(CURLOPT_HTTPAUTH, CURLAUTH_BEARER);
+-			}
++		static void ConfigureCertificateBundle(HTTPFSCurlClient &client) {
+ 			// the bundle is handed over as bytes: the library never opens a file itself
+ 			client.curl->SetOption(CURLOPT_CAINFO, nullptr);
+ 			if (client.ca_cert_bundle) {
+@@ -744,8 +738,6 @@ public:
+ 				curl->SetOption(CURLOPT_HEADERDATA, nullptr);
+ 				curl->SetOption(CURLOPT_WRITEFUNCTION, nullptr);
+ 				curl->SetOption(CURLOPT_WRITEDATA, nullptr);
+-				curl->SetOption(CURLOPT_XOAUTH2_BEARER, nullptr);
+-				curl->SetOption(CURLOPT_HTTPAUTH, CURLAUTH_NONE);
+ 				curl->SetOption(CURLOPT_CAINFO, nullptr);
+ 				curl->SetOption(CURLOPT_CAINFO_BLOB, nullptr);
+ 				curl->SetOption(CURLOPT_PROXY, nullptr);
+@@ -892,7 +884,7 @@ private:
+ 	// Explicit redirect loop for PUT/PATCH when libcurl cannot enforce the policy itself (pre-8.13):
+ 	// 301/302/307/308 replay the verb and body at the redirect target, a 303 becomes a GET without
+ 	// the body or the headers describing it. A hop to another origin loses the credentials — the
+-	// Authorization, Proxy-Authorization and Cookie headers and the handle's bearer configuration —
++	// Authorization, Proxy-Authorization and Cookie headers —
+ 	// for all remaining hops, matching libcurl's native following and cpp-httplib.
+ 	CURLcode ExecuteBodyRequest(const BaseRequest &info, bool follow, CURLURLHandle &origin_url,
+ 	                            const string &content_type) {
+@@ -927,11 +919,6 @@ private:
+ 			// once dropped, a later hop (even back to the origin) cannot bring the credentials back
+ 			const bool next_cross_origin = cross_origin || !SameOrigin(origin_url, *next_url);
+ 			const bool next_as_get = as_get || switch_to_get;
+-			if (next_cross_origin && !cross_origin) {
+-				// bearer auth is handle state, not a replayed header: silence it for the remaining hops
+-				curl->SetOption(CURLOPT_XOAUTH2_BEARER, nullptr);
+-				curl->SetOption(CURLOPT_HTTPAUTH, CURLAUTH_NONE);
+-			}
+ 			if (next_as_get && !as_get) {
+ 				curl->SetOption(CURLOPT_CUSTOMREQUEST, nullptr);
+ 				curl->SetOption(CURLOPT_POSTFIELDS, nullptr);
+@@ -965,23 +952,9 @@ private:
+ 			// a redirect hop's body must not leak into the final response
+ 			request_info->body.clear();
+ 		}
+-		if (cross_origin) {
+-			RestoreCredentialOptions(info);
+-		}
+ 		return res;
+ 	}
+ 
+-	// A cross-origin hop cleared the handle's bearer configuration; restore the pooled default so
+-	// later requests on this client are authenticated again.
+-	void RestoreCredentialOptions(const BaseRequest &info) {
+-		auto &params = info.params.Cast<HTTPFSParams>();
+-		if (params.bearer_token.empty()) {
+-			return;
+-		}
+-		curl->SetOption(CURLOPT_XOAUTH2_BEARER, params.bearer_token.c_str());
+-		curl->SetOption(CURLOPT_HTTPAUTH, CURLAUTH_BEARER);
+-	}
+-
+ 	static void SetRequestURL(CURLURLHandle &url, const string &request_url, const string &request_path) {
+ 		// A leading '//' is a network-path reference to the URL API, so set the complete URL in that case.
+ 		const auto &url_part = StringUtil::StartsWith(request_path, "//") ? request_url : request_path;
+diff --git a/src/http/httpfs_httplib_client.cpp b/src/http/httpfs_httplib_client.cpp
+index 86228ba..924dd0d 100644
+--- a/src/http/httpfs_httplib_client.cpp
++++ b/src/http/httpfs_httplib_client.cpp
+@@ -101,11 +101,6 @@ public:
+ 		client->set_connection_timeout(NumericCast<time_t>(http_params.timeout),
+ 		                               NumericCast<time_t>(http_params.timeout_usec));
+ 		client->set_decompress(false);
+-		if (!http_params.bearer_token.empty()) {
+-			client->set_bearer_token_auth(http_params.bearer_token.c_str());
+-		} else {
+-			client->set_bearer_token_auth("");
+-		}
+ 
+ 		if (connection_changed && !http_params.http_proxy.empty()) {
+ 			client->set_proxy(http_params.http_proxy, NumericCast<int>(http_params.http_proxy_port));
+@@ -129,7 +124,6 @@ public:
+ 
+ 	void Cleanup() override {
+ 		state = nullptr;
+-		client->set_bearer_token_auth("");
+ 		client->set_proxy_basic_auth("", "");
+ 		client->set_ca_cert_path("");
+ 	}
+diff --git a/src/include/hf_auth_provider.hpp b/src/include/hf_auth_provider.hpp
+new file mode 100644
+index 0000000..29d8cf8
+--- /dev/null
++++ b/src/include/hf_auth_provider.hpp
+@@ -0,0 +1,13 @@
++#pragma once
++
++#include "http/http_auth_provider.hpp"
++
++namespace duckdb {
++
++class HFAuthProvider : public HTTPFSAuthProvider {
++public:
++	string GetName() const override;
++	PreparedHTTPAuth Prepare(Context &context, optional_ptr<FileLookupInfo> info) override;
++};
++
++} // namespace duckdb
+diff --git a/src/include/hffs.hpp b/src/include/hffs.hpp
+index 1731131..9827d00 100644
+--- a/src/include/hffs.hpp
++++ b/src/include/hffs.hpp
+@@ -48,7 +48,7 @@ private:
+ 	static string GetHFUrl(const ParsedHFUrl &url);
+ 	static string GetTreeUrl(const ParsedHFUrl &url, idx_t limit);
+ 	static string GetFileUrl(const ParsedHFUrl &url);
+-	static void SetParams(HTTPFSParams &params, const string &path, Context &context);
++	static void SetParams(HTTPFSParams &params, const string &path);
+ };
+ 
+ class HFFileHandle : public HTTPFileHandle {
+diff --git a/src/include/http/http_auth_provider.hpp b/src/include/http/http_auth_provider.hpp
+new file mode 100644
+index 0000000..e478c21
+--- /dev/null
++++ b/src/include/http/http_auth_provider.hpp
+@@ -0,0 +1,27 @@
++#pragma once
++
++#include "duckdb/main/http/http_auth_provider.hpp"
++
++namespace duckdb {
++
++struct HTTPParams;
++
++class HTTPFSAuthProvider : public HTTPAuthProvider {
++public:
++	string GetName() const override;
++	PreparedHTTPAuth Prepare(Context &context, optional_ptr<FileLookupInfo> info) override;
++	void Authenticate(optional_ptr<const HTTPAuthState> state, const BaseRequest &request,
++	                  HTTPHeaders &headers) override;
++
++public:
++	static string GetBearerToken(const HTTPParams &params);
++	static void SetBearerToken(HTTPParams &params, const string &token);
++	//! Reads the optional `bearer_token` of a secret.
++	static shared_ptr<const HTTPAuthState> ReadBearerToken(KeyValueSecretReader &secret);
++
++protected:
++	//! Reads the `token` of the best matching secret. Returns null without a match, throws if it has no token.
++	static shared_ptr<const HTTPAuthState> TryLookupToken(Context &context, const string &path, const string &type);
++};
++
++} // namespace duckdb
+diff --git a/src/include/http/http_request_session.hpp b/src/include/http/http_request_session.hpp
+index 3d38a87..0028b60 100644
+--- a/src/include/http/http_request_session.hpp
++++ b/src/include/http/http_request_session.hpp
+@@ -84,6 +84,8 @@ public:
+ 
+ public:
+ 	static shared_ptr<HTTPRequestSession> Create(Context &context, optional_ptr<FileLookupInfo> info);
++	static shared_ptr<HTTPRequestSession> Create(Context &context, optional_ptr<FileLookupInfo> info,
++	                                             const shared_ptr<HTTPAuthProvider> &auth_provider);
+ 
+ public:
+ 	CapturedHTTPRequestSnapshot Capture() const DUCKDB_EXCLUDES(lock);
+@@ -92,6 +94,9 @@ public:
+ 	unique_ptr<HTTPResponse> Request(BaseRequest &request);
+ 	void InvalidateConnections() noexcept;
+ 
++private:
++	static shared_ptr<HTTPRequestSession> Create(Context &context, HTTPTransportManager::Session transport_session);
++
+ private:
+ 	mutable annotated_mutex lock;
+ 	shared_ptr<const HTTPRequestSnapshot> current_snapshot DUCKDB_GUARDED_BY(lock);
+diff --git a/src/include/http/httpfs_client.hpp b/src/include/http/httpfs_client.hpp
+index 77ed000..5692ce8 100644
+--- a/src/include/http/httpfs_client.hpp
++++ b/src/include/http/httpfs_client.hpp
+@@ -32,6 +32,7 @@ class HTTPState;
+ class HTTPFSUtil;
+ class HTTPException;
+ class HTTPRequestSession;
++class KeyValueSecretReader;
+ struct HTTPFSParams;
+ 
+ struct HTTPFSHeaderValue {
+@@ -49,6 +50,8 @@ struct HTTPFSParams : public HTTPParams {
+ public:
+ 	explicit HTTPFSParams(HTTPUtil &http_util) : HTTPParams(http_util) {
+ 	}
++	explicit HTTPFSParams(const HTTPParams &params) : HTTPParams(params) {
++	}
+ 
+ public:
+ 	unique_ptr<HTTPParams> Clone() const;
+@@ -64,7 +67,6 @@ public:
+ 	bool enable_server_cert_verification = DEFAULT_ENABLE_SERVER_CERT_VERIFICATION;
+ 	bool enable_curl_server_cert_verification = true;
+ 	string ca_cert_file;
+-	string bearer_token;
+ 	shared_ptr<HTTPState> state;
+ 	string user_agent = {""};
+ 
+@@ -85,10 +87,9 @@ public:
+ 	explicit HTTPFSUtil(optional_ptr<DatabaseInstance> db = nullptr);
+ 
+ public:
++	using HTTPUtil::InitializeParameters;
+ 	unique_ptr<HTTPParams> InitializeParameters(Context &context, optional_ptr<FileLookupInfo> info) override;
+-	//! Read HTTPFS settings without publishing a transport reuse domain.
+-	static unique_ptr<HTTPFSParams> InitializeRawParameters(HTTPFSUtil &http_util, Context &context,
+-	                                                        optional_ptr<FileLookupInfo> info);
++	unique_ptr<HTTPParams> InitializePreparedParameters(Context &context, unique_ptr<HTTPParams> params) override;
+ 	unique_ptr<HTTPClient> InitializeClient(HTTPParams &http_params, const string &proto_host_port) override;
+ 	//! Log each retried attempt of a request at the HTTPFS info log level.
+ 	void PrepareAttempt(BaseRequest &request, idx_t attempt, idx_t max_attempts) override;
+diff --git a/src/include/s3/s3_http_auth_provider.hpp b/src/include/s3/s3_http_auth_provider.hpp
+new file mode 100644
+index 0000000..d4e8a56
+--- /dev/null
++++ b/src/include/s3/s3_http_auth_provider.hpp
+@@ -0,0 +1,14 @@
++#pragma once
++
++#include "http/http_auth_provider.hpp"
++
++namespace duckdb {
++
++//! Only selects HTTP options and a bearer token, the S3 file system signs its own requests.
++class S3HTTPAuthProvider : public HTTPFSAuthProvider {
++public:
++	string GetName() const override;
++	PreparedHTTPAuth Prepare(Context &context, optional_ptr<FileLookupInfo> info) override;
++};
++
++} // namespace duckdb
+diff --git a/src/include/s3/s3_provider.hpp b/src/include/s3/s3_provider.hpp
+index 0ff0378..4f86220 100644
+--- a/src/include/s3/s3_provider.hpp
++++ b/src/include/s3/s3_provider.hpp
+@@ -4,14 +4,19 @@
+ #include "duckdb/common/common.hpp"
+ #include "duckdb/common/optional.hpp"
+ #include "duckdb/common/optional_idx.hpp"
++#include "duckdb/common/optional_ptr.hpp"
++#include "duckdb/common/unique_ptr.hpp"
+ #include "duckdb/common/unordered_map.hpp"
+ #include "http/http_object_version.hpp"
+ 
+ namespace duckdb {
+ 
++class Context;
+ class CreateSecretFunction;
+ struct DBConfig;
++struct FileLookupInfo;
+ class KeyValueSecret;
++class KeyValueSecretReader;
+ class NormalizedS3Endpoint;
+ class Value;
+ struct CreateSecretInput;
+@@ -74,6 +79,9 @@ struct S3SecretConfig {
+ 	static const array<const char *, 4> &SecretTypes();
+ 	static const array<const char *, 14> &CredentialMaterialKeys();
+ 
++	//! Returns nullptr for non-S3 paths, otherwise a reader even when no secret matches.
++	static unique_ptr<KeyValueSecretReader> TryResolveHTTPSecret(Context &context, optional_ptr<FileLookupInfo> info);
++
+ 	static vector<string> DefaultSecretScope(const string &secret_type);
+ 	static void SetSecretNamedParameters(const string &secret_type, CreateSecretFunction &function);
+ 	static void ApplySecretDefaults(const CreateSecretInput &input, KeyValueSecret &secret);
+diff --git a/src/include/s3/s3_request.hpp b/src/include/s3/s3_request.hpp
+index d271274..385896d 100644
+--- a/src/include/s3/s3_request.hpp
++++ b/src/include/s3/s3_request.hpp
+@@ -20,10 +20,10 @@ class S3FileHandle;
+ struct S3RefreshableHTTPParams {
+ public:
+ 	S3RefreshableHTTPParams() = default;
+-	explicit S3RefreshableHTTPParams(const HTTPFSParams &params);
++	explicit S3RefreshableHTTPParams(const HTTPParams &params);
+ 
+ public:
+-	void Apply(HTTPFSParams &target) const;
++	void Apply(HTTPParams &target) const;
+ 	bool operator==(const S3RefreshableHTTPParams &other) const;
+ 
+ public:
+diff --git a/src/s3/CMakeLists.txt b/src/s3/CMakeLists.txt
+index afd5426..8471523 100644
+--- a/src/s3/CMakeLists.txt
++++ b/src/s3/CMakeLists.txt
+@@ -3,6 +3,7 @@ target_sources(
+   PRIVATE s3_auth.cpp
+           s3_delete.cpp
+           s3_endpoint.cpp
++          s3_http_auth_provider.cpp
+           s3_list.cpp
+           s3_provider.cpp
+           s3_request.cpp
+diff --git a/src/s3/s3_http_auth_provider.cpp b/src/s3/s3_http_auth_provider.cpp
+new file mode 100644
+index 0000000..224d3fb
+--- /dev/null
++++ b/src/s3/s3_http_auth_provider.cpp
+@@ -0,0 +1,23 @@
++#include "s3/s3_http_auth_provider.hpp"
++
++#include "duckdb/main/http/http_util.hpp"
++#include "s3/s3_provider.hpp"
++
++namespace duckdb {
++
++string S3HTTPAuthProvider::GetName() const {
++	return "S3";
++}
++
++PreparedHTTPAuth S3HTTPAuthProvider::Prepare(Context &context, optional_ptr<FileLookupInfo> info) {
++	PreparedHTTPAuth result;
++	result.http_options = S3SecretConfig::TryResolveHTTPSecret(context, info);
++	if (!result.http_options) {
++		// The scheme alias can be removed while a file is open.
++		result.http_options = HTTPUtil::ResolveSecret(context, info);
++	}
++	result.state = ReadBearerToken(*result.http_options);
++	return result;
++}
++
++} // namespace duckdb
+diff --git a/src/s3/s3_provider.cpp b/src/s3/s3_provider.cpp
+index b2dc611..4391adc 100644
+--- a/src/s3/s3_provider.cpp
++++ b/src/s3/s3_provider.cpp
+@@ -3,11 +3,14 @@
+ #include "s3/s3_auth.hpp"
+ #include "http/httpfs.hpp"
+ 
++#include "duckdb/common/file_lookup_info.hpp"
+ #include "duckdb/common/string_util.hpp"
+ #include "duckdb/common/http_util.hpp"
+ #include "duckdb/common/limits.hpp"
+ #include "duckdb/common/types/value.hpp"
+ #include "duckdb/main/config.hpp"
++#include "duckdb/main/context.hpp"
++#include "duckdb/main/database.hpp"
+ #include "duckdb/main/extension_entries.hpp"
+ #include "duckdb/main/secret/secret.hpp"
+ 
+@@ -234,6 +237,27 @@ const array<const char *, 4> &S3SecretConfig::SecretTypes() {
+ 	return SECRET_TYPES;
+ }
+ 
++unique_ptr<KeyValueSecretReader> S3SecretConfig::TryResolveHTTPSecret(Context &context,
++                                                                      optional_ptr<FileLookupInfo> info) {
++	if (!info) {
++		return nullptr;
++	}
++	auto aliases = S3UrlScheme::GetAliasPrefixes(context.GetDatabase().config);
++	if (!S3UrlScheme::TryMatch(info->file.path, aliases)) {
++		return nullptr;
++	}
++	auto provider_secret_types = SecretTypes();
++	vector<const char *> s3_secret_types(provider_secret_types.begin(), provider_secret_types.end());
++	s3_secret_types.push_back("http");
++	idx_t secret_type_count = s3_secret_types.size();
++	Value merge_http_secret_into_s3_request;
++	context.TryGetCurrentSetting("merge_http_secret_into_s3_request", merge_http_secret_into_s3_request);
++	if (!merge_http_secret_into_s3_request.IsNull() && !merge_http_secret_into_s3_request.GetValue<bool>()) {
++		secret_type_count = provider_secret_types.size();
++	}
++	return make_uniq<KeyValueSecretReader>(context, info, s3_secret_types.data(), secret_type_count);
++}
++
+ const array<const char *, 14> &S3SecretConfig::CredentialMaterialKeys() {
+ 	static constexpr array<const char *, 14> CREDENTIAL_MATERIAL_KEYS = {
+ 	    "key_id",     "secret",   "session_token",          "region",         "endpoint",     "kms_key_id",
+diff --git a/src/s3/s3_request.cpp b/src/s3/s3_request.cpp
+index 5d24cfc..c90c79c 100644
+--- a/src/s3/s3_request.cpp
++++ b/src/s3/s3_request.cpp
+@@ -2,6 +2,7 @@
+ #include "duckdb/main/http/http_retry_budget.hpp"
+ 
+ #include "s3/s3fs.hpp"
++#include "s3/s3_http_auth_provider.hpp"
+ #include "s3/s3_settings.hpp"
+ #include "s3/s3_xml_response.hpp"
+ #include "create_secret_functions.hpp"
+@@ -25,7 +26,7 @@
+ 
+ namespace duckdb {
+ 
+-S3RefreshableHTTPParams::S3RefreshableHTTPParams(const HTTPFSParams &params) {
++S3RefreshableHTTPParams::S3RefreshableHTTPParams(const HTTPParams &params) {
+ 	http_proxy = params.http_proxy;
+ 	http_proxy_port = params.http_proxy.empty() ? 0 : params.http_proxy_port;
+ 	http_proxy_username = params.http_proxy_username;
+@@ -33,10 +34,10 @@ S3RefreshableHTTPParams::S3RefreshableHTTPParams(const HTTPFSParams &params) {
+ 	extra_headers = params.extra_headers;
+ 	override_verify_ssl = params.override_verify_ssl;
+ 	verify_ssl = params.verify_ssl;
+-	bearer_token = params.bearer_token;
++	bearer_token = HTTPFSAuthProvider::GetBearerToken(params);
+ }
+ 
+-void S3RefreshableHTTPParams::Apply(HTTPFSParams &target) const {
++void S3RefreshableHTTPParams::Apply(HTTPParams &target) const {
+ 	target.http_proxy = http_proxy;
+ 	target.http_proxy_port = http_proxy.empty() ? 0 : http_proxy_port;
+ 	target.http_proxy_username = http_proxy_username;
+@@ -44,7 +45,7 @@ void S3RefreshableHTTPParams::Apply(HTTPFSParams &target) const {
+ 	target.extra_headers = extra_headers;
+ 	target.override_verify_ssl = override_verify_ssl;
+ 	target.verify_ssl = verify_ssl;
+-	target.bearer_token = bearer_token;
++	HTTPFSAuthProvider::SetBearerToken(target, bearer_token);
+ }
+ 
+ bool S3RefreshableHTTPParams::operator==(const S3RefreshableHTTPParams &other) const {
+@@ -462,7 +463,7 @@ static bool IsAuthRefreshStatus(const HTTPResponse &response) {
+ S3RefreshableHTTPParams S3RequestExecutor::ReadRefreshableHTTPParams(HTTPFSUtil &http_util, Context &context,
+                                                                      const OpenFileInfo &file) {
+ 	FileLookupInfo info(file);
+-	auto params = HTTPFSUtil::InitializeRawParameters(http_util, context, info);
++	auto params = http_util.PrepareParameters(context, info, make_shared_ptr<S3HTTPAuthProvider>());
+ 	return S3RefreshableHTTPParams(*params);
+ }
+ 
+@@ -1155,7 +1156,7 @@ HTTPException S3RequestUtil::GetError(const S3AuthParams &s3_auth_params, const
+ shared_ptr<HTTPRequestSession> S3RequestExecutor::CreateSession(Context &context, const OpenFileInfo &file,
+                                                                 const S3AuthParams &auth_params) {
+ 	FileLookupInfo info(file);
+-	auto request_session = HTTPRequestSession::Create(context, info);
++	auto request_session = HTTPRequestSession::Create(context, info, make_shared_ptr<S3HTTPAuthProvider>());
+ 	weak_ptr<ClientContext> weak_context;
+ 	auto client_context = context.TryGetClientContext();
+ 	auto refresh_enabled = CredentialRefreshEnabled(context);
+diff --git a/src/s3/s3fs.cpp b/src/s3/s3fs.cpp
+index b732d8e..b7b3692 100644
+--- a/src/s3/s3fs.cpp
++++ b/src/s3/s3fs.cpp
+@@ -1,5 +1,6 @@
+ #include "s3/s3fs.hpp"
+ 
++#include "s3/s3_http_auth_provider.hpp"
+ #include "s3/s3_provider.hpp"
+ #include "s3/s3_upload_session.hpp"
+ #include "s3/s3_url.hpp"
+@@ -214,7 +215,7 @@ unique_ptr<HTTPFileHandle> S3FileSystem::CreateHandle(const OpenFileInfo &file,
+ 	FileLookupInfo info(file);
+ 	auto auth_params = S3AuthResolver::Resolve(context, info);
+ 
+-	auto request_session = HTTPRequestSession::Create(context, info);
++	auto request_session = HTTPRequestSession::Create(context, info, make_shared_ptr<S3HTTPAuthProvider>());
+ 	S3UploadConfig upload_config;
+ 	optional<S3MultipartUploadPolicy> multipart_upload_policy;
+ 	if (flags.OpenForWriting()) {
+diff --git a/test/unittest/http/connection_reuse_test.cpp b/test/unittest/http/connection_reuse_test.cpp
+index 911a0e9..3696353 100644
+--- a/test/unittest/http/connection_reuse_test.cpp
++++ b/test/unittest/http/connection_reuse_test.cpp
+@@ -2,6 +2,7 @@
+ #include "test_exception_matcher.hpp"
+ 
+ #include "http/http_test_helper.hpp"
++#include "http/http_auth_provider.hpp"
+ #include "http/http_metadata_cache.hpp"
+ #include "http/http_request_session.hpp"
+ #include "http/http_state.hpp"
+@@ -9,6 +10,8 @@
+ #include "duckdb/common/string_util.hpp"
+ #include "duckdb/main/config.hpp"
+ #include "duckdb/main/http/http_transport_manager.hpp"
++#include "duckdb/main/secret/secret.hpp"
++#include "duckdb/main/secret/secret_manager.hpp"
+ 
+ namespace duckdb {
+ 
+@@ -247,7 +250,10 @@ static void RunConnectionCompatibilityScenario(HTTPFSUtil &http_util) {
+ 	require_incompatible([](HTTPFSParams &changed) { changed.override_verify_ssl = false; });
+ 
+ 	auto bearer_changed = params;
+-	bearer_changed.bearer_token = "token";
++	auto auth = make_shared_ptr<HTTPFSAuthProvider>();
++	bearer_changed.SetAuthentication(auth, nullptr);
++	HTTPFSAuthProvider::SetBearerToken(bearer_changed, "token");
++	REQUIRE(bearer_changed.GetAuthProvider() == auth);
+ 	bearer_changed.RefreshTransportReuseDomain();
+ 	REQUIRE(bearer_changed.GetTransportReuseDomain() == params.GetTransportReuseDomain());
+ 	REQUIRE(client->CanReuse(bearer_changed));
+@@ -310,7 +316,12 @@ static void RunRawParametersScenario() {
+ 	DuckDB db(nullptr);
+ 	Context &context = db.instance->GetContext();
+ 	for (idx_t domain = 0; domain < 300; domain++) {
+-		auto params = HTTPFSUtil::InitializeRawParameters(http_util, context, nullptr);
++		auto params = make_uniq<HTTPFSParams>(http_util);
++		params->Initialize(context);
++		auto auth = make_shared_ptr<HTTPFSAuthProvider>();
++		auto prepared = auth->Prepare(context, nullptr);
++		params->ApplyHTTPOptions(*prepared.http_options);
++		params->SetAuthentication(auth, prepared.state);
+ 		params->http_proxy = "unused-proxy" + to_string(domain) + ".test";
+ 		REQUIRE(params->GetTransportReuseDomain() == 0);
+ 	}
+@@ -986,6 +997,99 @@ TEST_CASE("HTTP clients send session headers once", "[httpfs][headers]") {
+ 	}
+ }
+ 
++TEST_CASE("HTTP explicit Authorization overrides bearer authentication", "[httpfs][headers][request-session]") {
++	for (const auto &backend : {"curl", "httplib"}) {
++		DYNAMIC_SECTION(backend) {
++			MockS3Server server {MockS3ServerConfig()};
++			DuckDB db(nullptr);
++			Connection con(db);
++			HTTPTestHelper::Configure(db, con, 0, backend);
++			HTTPTestHelper::RequireQueryOk(con, "CREATE SECRET bearer (TYPE http, BEARER_TOKEN 'unused-token')");
++			con.BeginTransaction();
++			auto session = db.instance->config.GetHTTPTransportManager().CreateSession(*con.context, server.HTTPPath());
++			HTTPHeaders headers;
++			headers.InsertIfAbsent("aUtHoRiZaTiOn", "Explicit credentials");
++			HeadRequestInfo request(server.HTTPPath(), headers, session.Parameters());
++			REQUIRE(session.Request(request)->Success());
++			CHECK(request.headers.GetHeaderValues("Authorization") == vector<string> {"Explicit credentials"});
++			auto observations = server.Observations();
++			REQUIRE(observations.size() == 1);
++			CHECK(MockS3HeaderValues(observations[0], "Authorization") == vector<string> {"Explicit credentials"});
++			con.Rollback();
++		}
++	}
++}
++
++TEST_CASE("HTTP parameters initialized directly keep the HTTP secret", "[httpfs][headers][request-session]") {
++	for (const auto &backend : {"curl", "httplib"}) {
++		DYNAMIC_SECTION(backend) {
++			MockS3Server server {MockS3ServerConfig()};
++			DuckDB db(nullptr);
++			Connection con(db);
++			HTTPTestHelper::RequireQueryOk(con, "SET allow_persistent_secrets=false");
++			HTTPTestHelper::Configure(db, con, 0, backend);
++			HTTPTestHelper::RequireQueryOk(con, "CREATE SECRET direct (TYPE http, HTTP_PROXY 'secret.proxy:8080', "
++			                                    "VERIFY_SSL false, BEARER_TOKEN 'direct-token', "
++			                                    "EXTRA_HTTP_HEADERS MAP {'X-Secret': 'secret'})");
++			con.BeginTransaction();
++			auto &http_util = HTTPUtil::Get(*db.instance);
++			auto params = http_util.InitializeParameters(*con.context, server.HTTPPath());
++			CHECK(params->http_proxy == "secret.proxy");
++			CHECK(params->http_proxy_port == 8080);
++			CHECK(params->override_verify_ssl);
++			CHECK_FALSE(params->verify_ssl);
++			CHECK(params->extra_headers.at("X-Secret") == "secret");
++			CHECK(HTTPFSAuthProvider::GetBearerToken(*params) == "direct-token");
++
++			// The proxy does not exist.
++			params->http_proxy.clear();
++			params->Cast<HTTPFSParams>().RefreshTransportReuseDomain();
++			GetRequestInfo request(server.HTTPPath(), HTTPHeaders(), *params);
++			REQUIRE(http_util.Request(request)->Success());
++			auto observations = server.Observations();
++			REQUIRE(observations.size() == 1);
++			CHECK(MockS3HeaderValues(observations[0], "Authorization") == vector<string> {"Bearer direct-token"});
++			CHECK(MockS3HeaderValues(observations[0], "X-Secret") == vector<string> {"secret"});
++			con.Rollback();
++		}
++	}
++}
++
++TEST_CASE("HTTPFS authentication supports plain core transport parameters", "[httpfs][request-session][headers]") {
++	DBConfig config;
++	config.options.load_extensions = false;
++	DuckDB db(nullptr, &config);
++	if (db.instance->config.GetHTTPUtil().GetName() != "Built-In") {
++		WARN("Requires ENABLE_BUILTIN_HTTPLIB=ON");
++		return;
++	}
++	MockS3Server server {MockS3ServerConfig()};
++	Connection con(db);
++	HTTPTestHelper::RequireQueryOk(con, "SET allow_persistent_secrets=false");
++	con.BeginTransaction();
++	auto secret = make_uniq<KeyValueSecret>(vector<string> {server.HTTPPath()}, "http", "config", "core_auth");
++	secret->secret_map["bearer_token"] = Value("core-token");
++	secret->secret_map["extra_http_headers"] =
++	    Value::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR, {Value("X-Secret")}, {Value("secret")});
++	SecretManager::Get(*con.context)
++	    .RegisterSecret(con.context->GetContext().GetSystemCatalogTransaction(), std::move(secret),
++	                    OnCreateConflict::ERROR_ON_CONFLICT, SecretPersistType::TRANSACTION);
++	db.instance->config.SetHTTPAuthProvider(make_shared_ptr<HTTPFSAuthProvider>());
++	auto session = db.instance->config.GetHTTPTransportManager().CreateSession(*con.context, server.HTTPPath());
++	auto &params = session.Parameters();
++	REQUIRE(params.http_util.GetName() == "Built-In");
++	REQUIRE(dynamic_cast<HTTPFSParams *>(&params) == nullptr);
++	db.instance->config.SetHTTPAuthProvider(nullptr);
++	GetRequestInfo request(server.HTTPPath(), HTTPHeaders(), params);
++	REQUIRE(session.Request(request)->Success());
++	CHECK_FALSE(request.headers.HasHeader("Authorization"));
++	auto observations = server.Observations();
++	REQUIRE(observations.size() == 1);
++	CHECK(MockS3HeaderValues(observations[0], "Authorization") == vector<string> {"Bearer core-token"});
++	CHECK(MockS3HeaderValues(observations[0], "X-Secret") == vector<string> {"secret"});
++	con.Rollback();
++}
++
+ TEST_CASE("HTTP PUT respects explicit Content-Type and retains the fallback", "[httpfs][headers][content-type]") {
+ 	HTTPFSUtil httplib_util;
+ 	HTTPFSCurlUtil curl_util;
+@@ -1117,9 +1221,9 @@ TEST_CASE("HTTP clients isolate request credentials across connections",
+ 			auto second_session = manager.CreateSession(*second.context, server.HTTPPath());
+ 			auto &first_params = first_session.Parameters().Cast<HTTPFSParams>();
+ 			auto &second_params = second_session.Parameters().Cast<HTTPFSParams>();
+-			first_params.bearer_token = "first-token";
++			HTTPFSAuthProvider::SetBearerToken(first_params, "first-token");
+ 			first_params.extra_headers["X-Connection"] = "first";
+-			second_params.bearer_token = "second-token";
++			HTTPFSAuthProvider::SetBearerToken(second_params, "second-token");
+ 			second_params.extra_headers["X-Connection"] = "second";
+ 			REQUIRE(first_params.GetTransportReuseDomain() == second_params.GetTransportReuseDomain());
+ 			auto request = [&](HTTPTransportManager::Session &session) {
+@@ -1132,7 +1236,7 @@ TEST_CASE("HTTP clients isolate request credentials across connections",
+ 			};
+ 			request(first_session);
+ 			request(second_session);
+-			second_params.bearer_token.clear();
++			HTTPFSAuthProvider::SetBearerToken(second_params, "");
+ 			second_params.extra_headers.clear();
+ 			request(second_session);
+ 			request(first_session);
+diff --git a/test/unittest/http/hffs_test.cpp b/test/unittest/http/hffs_test.cpp
+index cdb905c..71d20d1 100644
+--- a/test/unittest/http/hffs_test.cpp
++++ b/test/unittest/http/hffs_test.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "hffs.hpp"
+ #include "http/http_test_helper.hpp"
++#include "http/http_auth_provider.hpp"
+ #include "http/httpfs_client.hpp"
+ #include "s3/mock_s3_server.hpp"
+ 
+@@ -56,6 +57,13 @@ namespace {
+ 
+ namespace httplib = duckdb_httplib_openssl;
+ 
++class UnexpectedHFAuthProvider : public HTTPAuthProvider {
++public:
++	PreparedHTTPAuth Prepare(Context &, optional_ptr<FileLookupInfo>) override {
++		throw InternalException("Hugging Face must not use the default auth provider");
++	}
++};
++
+ struct TestHuggingFaceFileSystem : public HuggingFaceFileSystem {
+ 	using HuggingFaceFileSystem::CreateHandle;
+ 	using HuggingFaceFileSystem::ListHFRequest;
+@@ -269,26 +277,60 @@ TEST_CASE("Hugging Face list retries discard partial listing data and pagination
+ }
+ 
+ TEST_CASE("Hugging Face secrets preserve captured file options", "[httpfs][hffs][request-session]") {
++	MockS3Server server {MockS3ServerConfig()};
+ 	DuckDB db(nullptr);
+ 	Connection con(db);
++	HTTPTestHelper::RequireQueryOk(con, "SET allow_persistent_secrets=false");
+ 	HTTPTestHelper::Configure(db, con, 0, "curl");
+ 	HTTPTestHelper::RequireQueryOk(con, "SET force_download_threshold=4242");
+ 	HTTPTestHelper::RequireQueryOk(con, "SET auto_fallback_to_full_download=false");
+ 	HTTPTestHelper::RequireQueryOk(con, "SET unsafe_disable_etag_checks=true");
+ 	HTTPTestHelper::RequireQueryOk(con, "SET hf_max_per_page=7");
++	HTTPTestHelper::RequireQueryOk(con, "SET extra_http_headers=MAP {'X-Base': 'base'}");
++	HTTPTestHelper::RequireQueryOk(con, "CREATE SECRET hf_http_options (TYPE HTTP, BEARER_TOKEN 'http-token', "
++	                                    "SCOPE 'hf://datasets/test/repo/', EXTRA_HTTP_HEADERS MAP {'X-HTTP': 'kept'})");
+ 	HTTPTestHelper::RequireQueryOk(con, "CREATE SECRET hf_options (TYPE HUGGINGFACE, TOKEN 'hf-token', "
+ 	                                    "SCOPE 'hf://datasets/test/repo/')");
++	string expected_token = "hf-token";
++	SECTION("HF token overrides the HTTP token") {
++	}
++	SECTION("Without an HF secret the HTTP token is retained") {
++		HTTPTestHelper::RequireQueryOk(con, "DROP SECRET hf_options");
++		expected_token = "http-token";
++	}
++	SECTION("An empty HF token clears the HTTP token") {
++		HTTPTestHelper::RequireQueryOk(con, "CREATE OR REPLACE SECRET hf_options (TYPE HUGGINGFACE, TOKEN '', "
++		                                    "SCOPE 'hf://datasets/test/repo/')");
++		expected_token.clear();
++	}
++	db.instance->config.SetHTTPAuthProvider(make_shared_ptr<UnexpectedHFAuthProvider>());
+ 	con.BeginTransaction();
+ 	TestHuggingFaceFileSystem fs;
+ 	auto handle = fs.CreateHandle(OpenFileInfo("hf://datasets/test/repo/file.parquet"), FileFlags::FILE_FLAGS_READ,
+ 	                              con.context->GetContext());
+ 	REQUIRE(handle);
+ 	auto snapshot = handle->request_session->Capture().snapshot;
+-	CHECK(snapshot->Params().bearer_token == "hf-token");
++	REQUIRE(snapshot->Params().GetAuthProvider());
++	CHECK(snapshot->Params().GetAuthProvider()->GetName() == "HuggingFace");
++	CHECK(HTTPFSAuthProvider::GetBearerToken(snapshot->Params()) == expected_token);
++	CHECK(snapshot->Params().extra_headers.at("X-Base") == "base");
++	CHECK(snapshot->Params().extra_headers.at("X-HTTP") == "kept");
+ 	CHECK(snapshot->FileOptions().force_download_threshold == 4242);
+ 	CHECK_FALSE(snapshot->FileOptions().auto_fallback_to_full_download);
+ 	CHECK(snapshot->FileOptions().unsafe_disable_etag_checks);
+ 	CHECK(snapshot->FileOptions().hf_max_per_page == 7);
++	ParsedHFUrl url;
++	url.endpoint = "http://" + server.Endpoint();
++	auto next_page_url = server.HTTPPath();
++	CHECK(TestHuggingFaceFileSystem::ListHFRequest(url, *handle->request_session, next_page_url) ==
++	      server.ObjectData());
++	auto observations = server.Observations();
++	REQUIRE(observations.size() == 1);
++	const auto expected_headers =
++	    expected_token.empty() ? vector<string> {} : vector<string> {"Bearer " + expected_token};
++	CHECK(MockS3HeaderValues(observations[0], "Authorization") == expected_headers);
++	CHECK(MockS3HeaderValues(observations[0], "X-Base") == vector<string> {"base"});
++	CHECK(MockS3HeaderValues(observations[0], "X-HTTP") == vector<string> {"kept"});
+ 	con.Commit();
+ }
+ 
+@@ -297,7 +339,8 @@ TEST_CASE("Hugging Face glob preserves the page size across pages and directorie
+ 	public:
+ 		unique_ptr<HTTPResponse> SendRequest(BaseRequest &request, unique_ptr<HTTPClient> &) override {
+ 			REQUIRE(request.type == RequestType::GET_REQUEST);
+-			CHECK(request.params.Cast<HTTPFSParams>().bearer_token == "hf-token");
++			CHECK(HTTPFSAuthProvider::GetBearerToken(request.params) == "hf-token");
++			CHECK(request.headers.GetHeaderValue("Authorization") == "Bearer hf-token");
+ 			urls.push_back(request.url);
+ 			auto response = make_uniq<HTTPResponse>(HTTPStatusCode::OK_200);
+ 			response->url = request.url;
+@@ -329,6 +372,7 @@ TEST_CASE("Hugging Face glob preserves the page size across pages and directorie
+ 	                                    "SCOPE 'hf://datasets/test/repo/')");
+ 	auto http_util = make_shared_ptr<HFGlobHTTPUtil>();
+ 	db.instance->config.SetHTTPUtil(http_util);
++	db.instance->config.SetHTTPAuthProvider(make_shared_ptr<UnexpectedHFAuthProvider>());
+ 	con.BeginTransaction();
+ 	HuggingFaceFileSystem fs;
+ 	auto files = fs.Glob(con.context->GetContext(), "hf://datasets/test/repo/**/*.parquet");
+diff --git a/test/unittest/http/http_request_session_test.cpp b/test/unittest/http/http_request_session_test.cpp
+index 11db5b7..8705972 100644
+--- a/test/unittest/http/http_request_session_test.cpp
++++ b/test/unittest/http/http_request_session_test.cpp
+@@ -1,6 +1,16 @@
+ #include "catch.hpp"
+ 
++#include "duckdb/common/file_lookup_info.hpp"
++#include "duckdb/main/client_context.hpp"
++#include "duckdb/main/context.hpp"
++#include "duckdb/main/secret/secret.hpp"
++#include "duckdb/main/secret/secret_manager.hpp"
++#include "hf_auth_provider.hpp"
++#include "http/http_test_helper.hpp"
++#include "http/http_auth_provider.hpp"
+ #include "http/http_request_session.hpp"
++#include "s3/s3_http_auth_provider.hpp"
++#include "s3/s3_request.hpp"
+ #include "s3/s3fs.hpp"
+ 
+ #include <functional>
+@@ -120,6 +130,338 @@ static HTTPFSParams CreateParams(TrackingHTTPUtil &http_util) {
+ 
+ } // namespace
+ 
++TEST_CASE("HTTP base settings are captured without secret lookup", "[httpfs][request-session]") {
++	DuckDB db(nullptr);
++	Connection con(db);
++	HTTPTestHelper::LoadExtension(db);
++	HTTPTestHelper::RequireQueryOk(con, "SET http_timeout=17");
++	HTTPTestHelper::RequireQueryOk(con, "SET http_retries=2");
++	HTTPTestHelper::RequireQueryOk(con, "SET http_keep_alive=false");
++	HTTPTestHelper::RequireQueryOk(con, "SET http_proxy='http://base.proxy:3128'");
++	HTTPTestHelper::RequireQueryOk(con, "SET extra_http_headers=MAP {'X-Base': 'base', 'X-Shared': 'base'}");
++	HTTPTestHelper::RequireQueryOk(con,
++	                               "CREATE SECRET configured_http (TYPE http, SCOPE '', "
++	                               "HTTP_PROXY 'http://secret.proxy:8080', VERIFY_SSL false, "
++	                               "BEARER_TOKEN 'selected-token', EXTRA_HTTP_HEADERS MAP {'X-Shared': 'secret'})");
++	auto &context = con.context->GetContext();
++	auto &http_util = HTTPFSUtil::GetHTTPUtil(context).Cast<HTTPFSUtil>();
++	auto base = make_uniq<HTTPParams>(http_util);
++	base->Initialize(context);
++	CHECK(base->timeout == 17);
++	CHECK(base->retries == 2);
++	CHECK_FALSE(base->keep_alive);
++	CHECK(base->http_proxy == "base.proxy");
++	CHECK(base->http_proxy_port == 3128);
++	CHECK_FALSE(base->override_verify_ssl);
++	CHECK(HTTPFSAuthProvider::GetBearerToken(*base).empty());
++	CHECK(base->extra_headers.at("X-Base") == "base");
++	CHECK(base->extra_headers.at("X-Shared") == "base");
++
++	con.BeginTransaction();
++	FileLookupInfo info("http://example.invalid/file");
++	auto session = context.GetDatabase().config.GetHTTPTransportManager().CreateSession(context, info);
++	auto &selected = session.Parameters();
++	CHECK(selected.timeout == base->timeout);
++	CHECK(selected.retries == base->retries);
++	CHECK(selected.keep_alive == base->keep_alive);
++	CHECK(selected.http_proxy == "secret.proxy");
++	CHECK(selected.http_proxy_port == 8080);
++	CHECK(selected.override_verify_ssl);
++	CHECK_FALSE(selected.verify_ssl);
++	CHECK(HTTPFSAuthProvider::GetBearerToken(selected) == "selected-token");
++	CHECK(selected.extra_headers.at("X-Base") == "base");
++	CHECK(selected.extra_headers.at("X-Shared") == "secret");
++	CHECK_FALSE(selected.Cast<HTTPFSParams>().user_agent.empty());
++	con.Commit();
++}
++
++TEST_CASE("HTTP secret application only reads the supplied secret", "[httpfs][request-session]") {
++	ClientLifecycle lifecycle;
++	TrackingHTTPUtil http_util(lifecycle);
++	auto params = CreateParams(http_util);
++	params.http_proxy = "base.proxy";
++	params.http_proxy_port = 3128;
++	params.http_proxy_username = "base-user";
++	params.http_proxy_password = "base-password";
++	params.extra_headers["X-Base"] = "base";
++	params.extra_headers["X-Shared"] = "base";
++	params.timeout = 17;
++	params.retries = 2;
++	params.keep_alive = false;
++	params.user_agent = "base-agent";
++	KeyValueSecret secret({"http://unrelated.invalid/"}, "http", "config", "unregistered");
++	DuckDB db(nullptr);
++	Connection con(db);
++	auto auth = make_shared_ptr<HTTPFSAuthProvider>();
++	params.SetAuthentication(auth, nullptr);
++	auto apply_secret = [&]() {
++		KeyValueSecretReader reader(secret, con.context->GetContext());
++		params.ApplyHTTPOptions(reader);
++		params.SetAuthentication(auth, HTTPFSAuthProvider::ReadBearerToken(reader));
++	};
++
++	SECTION("Selected values override base settings") {
++		secret.secret_map["http_proxy"] = Value("http://selected.proxy:8080");
++		secret.secret_map["http_proxy_username"] = Value("selected-user");
++		secret.secret_map["http_proxy_password"] = Value("selected-password");
++		secret.secret_map["verify_ssl"] = Value(false);
++		secret.secret_map["bearer_token"] = Value("selected-token");
++		secret.secret_map["token"] = Value("ignored-token");
++		secret.secret_map["extra_http_headers"] =
++		    Value::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR, {Value("X-Shared"), Value("X-New")},
++		               {Value("selected"), Value("new")});
++		apply_secret();
++		CHECK(params.http_proxy == "selected.proxy");
++		CHECK(params.http_proxy_port == 8080);
++		CHECK(params.http_proxy_username == "selected-user");
++		CHECK(params.http_proxy_password == "selected-password");
++		CHECK(params.override_verify_ssl);
++		CHECK_FALSE(params.verify_ssl);
++		CHECK(HTTPFSAuthProvider::GetBearerToken(params) == "selected-token");
++		CHECK(params.extra_headers.at("X-Shared") == "selected");
++		CHECK(params.extra_headers.at("X-New") == "new");
++		CHECK(params.timeout == 17);
++		CHECK(params.retries == 2);
++		CHECK_FALSE(params.keep_alive);
++		CHECK(params.user_agent == "base-agent");
++	}
++	SECTION("Missing values retain base settings") {
++		apply_secret();
++		CHECK(params.http_proxy == "base.proxy");
++		CHECK(params.http_proxy_port == 3128);
++		CHECK(params.http_proxy_username == "base-user");
++		CHECK(params.http_proxy_password == "base-password");
++		CHECK_FALSE(params.override_verify_ssl);
++		CHECK(HTTPFSAuthProvider::GetBearerToken(params).empty());
++		CHECK(params.extra_headers.at("X-Shared") == "base");
++	}
++	SECTION("Empty proxy is ignored while empty credentials are applied") {
++		HTTPFSAuthProvider::SetBearerToken(params, "old-token");
++		secret.secret_map["http_proxy"] = Value("");
++		secret.secret_map["http_proxy_username"] = Value("");
++		secret.secret_map["http_proxy_password"] = Value("");
++		secret.secret_map["bearer_token"] = Value("");
++		secret.secret_map["extra_http_headers"] = Value();
++		apply_secret();
++		CHECK(params.http_proxy == "base.proxy");
++		CHECK(params.http_proxy_port == 3128);
++		CHECK(params.http_proxy_username.empty());
++		CHECK(params.http_proxy_password.empty());
++		CHECK(HTTPFSAuthProvider::GetBearerToken(params).empty());
++		CHECK(params.extra_headers.at("X-Shared") == "base");
++	}
++	SECTION("NULL verification is rejected") {
++		secret.secret_map["verify_ssl"] = Value();
++		REQUIRE_THROWS_WITH(apply_secret(), Catch::Contains("value that is NULL"));
++	}
++	SECTION("Extra headers must be a map") {
++		secret.secret_map["extra_http_headers"] = Value("not a map");
++		REQUIRE_THROWS_WITH(apply_secret(), Catch::Contains("must be a MAP(VARCHAR, VARCHAR)"));
++	}
++	SECTION("Extra header values cannot be NULL") {
++		secret.secret_map["extra_http_headers"] =
++		    Value::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR, {Value("X-Invalid")}, {Value()});
++		REQUIRE_THROWS_WITH(apply_secret(), Catch::Contains("must not be NULL"));
++	}
++	CHECK(params.extra_headers.at("X-Base") == "base");
++}
++
++TEST_CASE("Token secrets without a token are rejected", "[httpfs][request-session]") {
++	DuckDB db(nullptr);
++	Connection con(db);
++	HTTPTestHelper::RequireQueryOk(con, "SET allow_persistent_secrets=false");
++	HTTPTestHelper::LoadExtension(db);
++	auto &manager = SecretManager::Get(*con.context);
++	SecretType bearer_type;
++	bearer_type.name = "bearer";
++	bearer_type.deserializer = KeyValueSecret::Deserialize<KeyValueSecret>;
++	bearer_type.default_provider = "config";
++	manager.RegisterSecretType(bearer_type);
++
++	string type = "bearer";
++	shared_ptr<HTTPAuthProvider> auth = make_shared_ptr<HTTPFSAuthProvider>();
++	SECTION("Bearer") {
++	}
++	SECTION("Hugging Face") {
++		type = "huggingface";
++		auth = make_shared_ptr<HFAuthProvider>();
++	}
++	con.BeginTransaction();
++	auto secret = make_uniq<KeyValueSecret>(vector<string> {"hf://"}, Identifier(type), "config", "without_token");
++	manager.RegisterSecret(CatalogTransaction::GetSystemCatalogTransaction(*con.context), std::move(secret),
++	                       OnCreateConflict::ERROR_ON_CONFLICT, SecretPersistType::TRANSACTION);
++	FileLookupInfo info("hf://datasets/test/repo/file");
++	REQUIRE_THROWS_WITH(HTTPRequestSession::Create(con.context->GetContext(), info, auth),
++	                    Catch::Contains("Failed to fetch key") && Catch::Contains("without_token"));
++	con.Rollback();
++}
++
++TEST_CASE("S3 HTTP parameters preserve secret selection policy", "[httpfs][request-session][s3]") {
++	DuckDB db(nullptr);
++	Connection con(db);
++	HTTPTestHelper::RequireQueryOk(con, "SET allow_persistent_secrets=false");
++	HTTPTestHelper::LoadExtension(db);
++	HTTPTestHelper::RequireQueryOk(con, "SET extra_http_headers=MAP {'X-Base': 'base'}");
++	HTTPTestHelper::RequireQueryOk(con, "SET s3_url_scheme_aliases=['oss']");
++	HTTPTestHelper::RequireQueryOk(con, "CREATE SECRET pick_http (TYPE http, SCOPE '', "
++	                                    "EXTRA_HTTP_HEADERS MAP {'X-Selected': 'http', 'X-HTTP': 'http'})");
++	for (const auto &type : {"s3", "r2", "gcs", "aws"}) {
++		HTTPTestHelper::RequireQueryOk(con, "CREATE SECRET pick_" + string(type) + " (TYPE " + type +
++		                                        ", PROVIDER config, SCOPE '', EXTRA_HTTP_HEADERS MAP {'X-Selected': '" +
++		                                        type + "'})");
++	}
++	auto &context = con.context->GetContext();
++	auto initialize_info = [&](optional_ptr<FileLookupInfo> info) {
++		auto session = HTTPRequestSession::Create(context, info, make_shared_ptr<S3HTTPAuthProvider>());
++		return session->Capture().snapshot->Params().Clone();
++	};
++	auto initialize = [&](const string &path) {
++		FileLookupInfo info(path);
++		return initialize_info(info);
++	};
++	auto initialize_default = [&](optional_ptr<FileLookupInfo> info) {
++		auto session = HTTPRequestSession::Create(context, info);
++		return session->Capture().snapshot->Params().Clone();
++	};
++	FileLookupInfo https_info("https://example.invalid/file");
++
++	SECTION("The transport provider leaves S3 selection to the filesystem consumer") {
++		con.BeginTransaction();
++		FileLookupInfo info("s3://bucket/file");
++		auto transport = context.GetDatabase().config.GetHTTPTransportManager().CreateSession(context, info);
++		CHECK(transport.Parameters().extra_headers.at("X-Selected") == "http");
++		CHECK(initialize_default(info)->extra_headers.at("X-Selected") == "http");
++		CHECK(initialize_info(info)->extra_headers.at("X-Selected") == "s3");
++		con.Commit();
++	}
++	SECTION("The first matching provider type wins without merging HTTP fields") {
++		con.BeginTransaction();
++		for (const auto &type : {"s3", "r2", "gcs", "aws", "http"}) {
++			for (const auto &scheme : {"s3", "s3a", "s3n", "r2", "gcs", "gs", "oss"}) {
++				INFO(type);
++				INFO(scheme);
++				auto params = initialize(string(scheme) + "://bucket/file");
++				CHECK(params->extra_headers.at("X-Selected") == type);
++				CHECK(params->extra_headers.at("X-Base") == "base");
++				CHECK(params->extra_headers.count("X-HTTP") == (string(type) == "http" ? 1 : 0));
++			}
++			HTTPTestHelper::RequireQueryOk(con, "DROP SECRET pick_" + string(type));
++		}
++		con.Commit();
++	}
++	SECTION("A selected secret without HTTP fields still prevents HTTP fallback") {
++		HTTPTestHelper::RequireQueryOk(con, "CREATE OR REPLACE SECRET pick_s3 (TYPE s3, SCOPE '')");
++		con.BeginTransaction();
++		auto params = initialize("s3://bucket/file");
++		CHECK(params->extra_headers.size() == 1);
++		CHECK(params->extra_headers.at("X-Base") == "base");
++		con.Commit();
++	}
++	SECTION("Only configured aliases use S3 selection") {
++		for (const auto &aliases : {"['oss']", "[]"}) {
++			HTTPTestHelper::RequireQueryOk(con, "SET s3_url_scheme_aliases=" + string(aliases));
++			con.BeginTransaction();
++			auto params = initialize("oss://bucket/file");
++			CHECK(params->extra_headers.at("X-Selected") == (string(aliases) == "[]" ? "http" : "s3"));
++			CHECK(initialize_default(https_info)->extra_headers.at("X-Selected") == "http");
++			con.Commit();
++		}
++	}
++	SECTION("Disabling S3 HTTP fallback leaves ordinary HTTP lookup enabled") {
++		for (const auto &type : {"s3", "r2", "gcs", "aws"}) {
++			HTTPTestHelper::RequireQueryOk(con, "DROP SECRET pick_" + string(type));
++		}
++		for (const auto enabled : {true, false}) {
++			HTTPTestHelper::RequireQueryOk(con, string("SET merge_http_secret_into_s3_request=") +
++			                                        (enabled ? "true" : "false"));
++			con.BeginTransaction();
++			for (const auto &scheme : {"s3", "s3a", "s3n", "r2", "gcs", "gs", "oss"}) {
++				auto params = initialize(string(scheme) + "://bucket/file");
++				CHECK(params->extra_headers.count("X-HTTP") == (enabled ? 1 : 0));
++				CHECK(params->extra_headers.at("X-Base") == "base");
++			}
++			FileLookupInfo named("s3://bucket/file");
++			named.file.extended_info = make_shared_ptr<ExtendedOpenFileInfo>();
++			named.file.extended_info->options[ExtendedOpenFileInfo::SECRET_OPTION] = Value("pick_http");
++			if (enabled) {
++				CHECK(initialize_info(named)->extra_headers.at("X-Selected") == "http");
++			} else {
++				REQUIRE_THROWS_WITH(initialize_info(named), Catch::Contains("which this read does not take"));
++			}
++			CHECK(initialize_default(https_info)->extra_headers.at("X-Selected") == "http");
++			CHECK(initialize_default(nullptr)->extra_headers.at("X-Selected") == "http");
++			con.Commit();
++		}
++	}
++}
++
++TEST_CASE("Anonymous S3 requests take the bearer token of the selected secret", "[httpfs][request-session][s3]") {
++	class UnexpectedAuthProvider : public HTTPAuthProvider {
++	public:
++		PreparedHTTPAuth Prepare(Context &, optional_ptr<FileLookupInfo>) override {
++			throw InvalidInputException("S3 must not use the default auth provider");
++		}
++	};
++	const bool custom_default = GENERATE(false, true);
++	CAPTURE(custom_default);
++	MockS3Server server {MockS3ServerConfig()};
++	DuckDB db(nullptr);
++	Connection con(db);
++	HTTPTestHelper::RequireQueryOk(con, "SET allow_persistent_secrets=false");
++	HTTPTestHelper::Configure(db, con, 0);
++	HTTPTestHelper::RequireQueryOk(con, "SET s3_endpoint='" + server.Endpoint() + "'");
++	HTTPTestHelper::RequireQueryOk(con, "SET s3_use_ssl=false");
++	HTTPTestHelper::RequireQueryOk(con, "SET s3_url_style='path'");
++	HTTPTestHelper::RequireQueryOk(con, "CREATE SECRET http_token (TYPE http, SCOPE '', BEARER_TOKEN 'http-token')");
++	string expected_token;
++	SECTION("The HTTP secret supplies the token") {
++		expected_token = "http-token";
++	}
++	SECTION("Without S3 HTTP fallback there is no token") {
++		HTTPTestHelper::RequireQueryOk(con, "SET merge_http_secret_into_s3_request=false");
++	}
++	SECTION("An S3 secret without a token hides the HTTP secret") {
++		HTTPTestHelper::RequireQueryOk(con, "CREATE SECRET anonymous_s3 (TYPE s3, SCOPE '')");
++	}
++	db.instance->config.SetHTTPAuthProvider(custom_default ? make_shared_ptr<UnexpectedAuthProvider>() : nullptr);
++
++	con.BeginTransaction();
++	auto &context = con.context->GetContext();
++	auto &secret_manager = SecretManager::Get(*con.context);
++	SecretType bearer_type;
++	bearer_type.name = "bearer";
++	bearer_type.deserializer = KeyValueSecret::Deserialize<KeyValueSecret>;
++	bearer_type.default_provider = "config";
++	secret_manager.RegisterSecretType(bearer_type);
++	auto legacy_secret = make_uniq<KeyValueSecret>(vector<string> {"s3://"}, "bearer", "config", "legacy_bearer");
++	legacy_secret->secret_map["token"] = Value("legacy-token");
++	secret_manager.RegisterSecret(context.GetSystemCatalogTransaction(), std::move(legacy_secret),
++	                              OnCreateConflict::ERROR_ON_CONFLICT, SecretPersistType::TRANSACTION);
++
++	OpenFileInfo file(server.S3Path());
++	auto &fs = FileSystem::GetFileSystem(*con.context);
++	auto handle = fs.OpenFile(file, FileFlags::FILE_FLAGS_READ | FileFlags::FILE_FLAGS_DIRECT_IO);
++	REQUIRE(handle);
++	auto snapshot = handle->Cast<HTTPFileHandle>().request_session->Capture().snapshot;
++	CHECK(HTTPFSAuthProvider::GetBearerToken(snapshot->Params()) == expected_token);
++	auto &http_util = HTTPFSUtil::GetHTTPUtil(context).Cast<HTTPFSUtil>();
++	auto refreshed = S3RequestExecutor::ReadRefreshableHTTPParams(http_util, context, file);
++	CHECK(refreshed == S3RefreshableHTTPParams(snapshot->Params()));
++	// Listing and deleting create their session here.
++	FileLookupInfo info(file);
++	auto session = S3RequestExecutor::CreateSession(context, file, S3AuthResolver::Resolve(context, info));
++	CHECK(refreshed == S3RefreshableHTTPParams(session->Capture().snapshot->Params()));
++
++	auto observations = server.Observations();
++	REQUIRE_FALSE(observations.empty());
++	const auto expected_headers =
++	    expected_token.empty() ? vector<string> {} : vector<string> {"Bearer " + expected_token};
++	for (auto &observation : observations) {
++		CHECK(MockS3HeaderValues(observation, "Authorization") == expected_headers);
++	}
++	con.Commit();
++}
++
+ TEST_CASE("HTTP request snapshots are immutable and checked", "[httpfs][request-session]") {
+ 	ClientLifecycle lifecycle;
+ 	TrackingHTTPUtil http_util(lifecycle);
+diff --git a/test/unittest/http/range_read_test.cpp b/test/unittest/http/range_read_test.cpp
+index e8bf9e7..f104a33 100644
+--- a/test/unittest/http/range_read_test.cpp
++++ b/test/unittest/http/range_read_test.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include "hffs.hpp"
+ #include "http/http_test_helper.hpp"
++#include "http/http_auth_provider.hpp"
+ #include "http/httpfs.hpp"
+ #include "http/httpfs_client.hpp"
+ #include "duckdb/common/error_data.hpp"
+@@ -75,6 +76,31 @@ TEST_CASE("HTTPFS range estimates consume optional request metrics", "[httpfs][r
+ }
+ 
+ TEST_CASE("HTTP secret selection preserves captured file options", "[httpfs][file_credentials][request-session]") {
++	class CustomAuthProvider : public HTTPAuthProvider {
++	public:
++		CustomAuthProvider() : options({}, "custom", "config", "options") {
++			options.secret_map["extra_http_headers"] = Value::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR,
++			                                                      {Value("X-Custom-Prepared")}, {Value("present")});
++		}
++
++		PreparedHTTPAuth Prepare(Context &context, optional_ptr<FileLookupInfo>) override {
++			prepare_calls++;
++			PreparedHTTPAuth result;
++			result.http_options = make_uniq<KeyValueSecretReader>(options, context);
++			return result;
++		}
++
++		void Authenticate(optional_ptr<const HTTPAuthState>, const BaseRequest &request,
++		                  HTTPHeaders &headers) override {
++			CHECK(request.params.GetAuthProvider().get() == this);
++			authenticate_calls++;
++			headers.Set("Authorization", "Custom token");
++		}
++
++		KeyValueSecret options;
++		idx_t prepare_calls = 0;
++		idx_t authenticate_calls = 0;
++	};
+ 	MockS3Server server {MockS3ServerConfig()};
+ 	DuckDB db(nullptr);
+ 	Connection con(db);
+@@ -100,6 +126,9 @@ TEST_CASE("HTTP secret selection preserves captured file options", "[httpfs][fil
+ 	                       OnCreateConflict::ERROR_ON_CONFLICT, SecretPersistType::TRANSACTION);
+ 	OpenFileInfo file(server.HTTPPath());
+ 	string expected_token;
++	auto custom = make_shared_ptr<CustomAuthProvider>();
++	bool custom_default = false;
++	bool cleared_default = false;
+ 	SECTION("A named secret takes precedence over path and bearer secrets") {
+ 		file.extended_info = make_shared_ptr<ExtendedOpenFileInfo>();
+ 		file.extended_info->options[ExtendedOpenFileInfo::SECRET_OPTION] = Value("selected");
+@@ -108,11 +137,24 @@ TEST_CASE("HTTP secret selection preserves captured file options", "[httpfs][fil
+ 	SECTION("A legacy bearer secret replaces the path-scoped token") {
+ 		expected_token = "legacy-token";
+ 	}
++	SECTION("Custom and cleared defaults are not replaced by matching secrets") {
++		cleared_default = GENERATE(false, true);
++		custom_default = !cleared_default;
++		db.instance->config.SetHTTPAuthProvider(custom);
++		if (cleared_default) {
++			db.instance->config.SetHTTPAuthProvider(nullptr);
++		}
++	}
+ 	auto &fs = FileSystem::GetFileSystem(*con.context);
+ 	auto handle = fs.OpenFile(file, FileFlags::FILE_FLAGS_READ | FileFlags::FILE_FLAGS_DIRECT_IO);
+ 	REQUIRE(handle);
+ 	auto snapshot = handle->Cast<HTTPFileHandle>().request_session->Capture().snapshot;
+-	CHECK(snapshot->Params().bearer_token == expected_token);
++	CHECK(HTTPFSAuthProvider::GetBearerToken(snapshot->Params()) == expected_token);
++	if (custom_default) {
++		CHECK(snapshot->Params().GetAuthProvider() == custom);
++	} else if (cleared_default) {
++		CHECK_FALSE(snapshot->Params().GetAuthProvider());
++	}
+ 	CHECK(snapshot->FileOptions().force_download_threshold == 4242);
+ 	CHECK_FALSE(snapshot->FileOptions().auto_fallback_to_full_download);
+ 	CHECK(snapshot->FileOptions().unsafe_disable_etag_checks);
+@@ -121,8 +163,18 @@ TEST_CASE("HTTP secret selection preserves captured file options", "[httpfs][fil
+ 	REQUIRE_FALSE(outcome.failed);
+ 	auto observations = server.Observations();
+ 	REQUIRE_FALSE(observations.empty());
++	CHECK(custom->prepare_calls == (custom_default ? 1 : 0));
++	CHECK(custom->authenticate_calls == (custom_default ? observations.size() : 0));
++	vector<string> expected_authorization;
++	if (custom_default) {
++		expected_authorization = {"Custom token"};
++	} else if (!expected_token.empty()) {
++		expected_authorization = {"Bearer " + expected_token};
++	}
+ 	for (auto &observation : observations) {
+-		REQUIRE(MockS3HeaderValues(observation, "Authorization") == vector<string> {"Bearer " + expected_token});
++		REQUIRE(MockS3HeaderValues(observation, "Authorization") == expected_authorization);
++		CHECK(MockS3HeaderValues(observation, "X-Custom-Prepared") ==
++		      (custom_default ? vector<string> {"present"} : vector<string> {}));
+ 	}
+ }
+ 

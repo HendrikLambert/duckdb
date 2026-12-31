@@ -1,6 +1,10 @@
 #include "duckdb/main/http/http_transport_manager.hpp"
 #include "duckdb/common/file_system.hpp"
+#include "duckdb/common/file_lookup_info.hpp"
+#include "duckdb/main/client_context.hpp"
+#include "duckdb/main/context.hpp"
 #include "duckdb/main/http/http_transport_manager_state.hpp"
+#include "duckdb/main/http/http_auth_provider.hpp"
 
 #include "duckdb/common/exception.hpp"
 #include "duckdb/common/limits.hpp"
@@ -286,7 +290,33 @@ HTTPTransportManager::SessionReservation HTTPTransportManager::ReserveSession() 
 	SessionReservation result;
 	result.session_id = next_session_id++;
 	result.state = providers[current_provider_epoch].get();
+	result.auth_provider = auth_provider;
 	return result;
+}
+
+//! Initializing parameters can look up secrets, which requires a transaction for clients.
+static unique_ptr<HTTPParams> InitializeInTransaction(Context &context,
+                                                      const std::function<unique_ptr<HTTPParams>()> &initialize) {
+	auto client = context.TryGetClientContext();
+	if (!client || client->transaction.HasActiveTransaction()) {
+		return initialize();
+	}
+	if (client->transaction.IsEnding()) {
+		// The client is locked and cannot start another transaction, so secret lookups fail here.
+		return initialize();
+	}
+	unique_ptr<HTTPParams> params;
+	client->RunFunctionInTransaction([&]() { params = initialize(); });
+	return params;
+}
+
+HTTPTransportManager::Session HTTPTransportManager::PrepareSession(SessionReservation reservation, Context &context,
+                                                                   optional_ptr<FileLookupInfo> info,
+                                                                   optional_ptr<KeyValueSecretReader> http_secret) {
+	auto params = InitializeInTransaction(context, [&]() {
+		return reservation.state->http_util->PrepareParameters(context, info, reservation.auth_provider, http_secret);
+	});
+	return FinishSession(reservation, std::move(params));
 }
 
 HTTPTransportManager::Session HTTPTransportManager::FinishSession(SessionReservation reservation,
@@ -312,25 +342,61 @@ void HTTPTransportManager::ValidateDatabase(DatabaseInstance &db) const {
 HTTPTransportManager::Session HTTPTransportManager::CreateSession(DatabaseInstance &db, const string &path) {
 	ValidateDatabase(db);
 	auto reservation = ReserveSession();
+	if (reservation.auth_provider) {
+		FileLookupInfo info(path);
+		return PrepareSession(std::move(reservation), db.GetContext(), &info);
+	}
 	return FinishSession(reservation, reservation.state->http_util->InitializeParameters(db, path));
 }
 
 HTTPTransportManager::Session HTTPTransportManager::CreateSession(ClientContext &context, const string &path) {
 	ValidateDatabase(DatabaseInstance::GetDatabase(context));
 	auto reservation = ReserveSession();
-	return FinishSession(reservation, reservation.state->http_util->InitializeParameters(context, path));
+	if (reservation.auth_provider) {
+		FileLookupInfo info(path);
+		return PrepareSession(std::move(reservation), context.GetContext(), &info);
+	}
+	auto params = InitializeInTransaction(
+	    context.GetContext(), [&]() { return reservation.state->http_util->InitializeParameters(context, path); });
+	return FinishSession(reservation, std::move(params));
 }
 
 HTTPTransportManager::Session HTTPTransportManager::CreateSession(Context &context, optional_ptr<FileLookupInfo> info) {
 	ValidateDatabase(context.GetDatabase());
 	auto reservation = ReserveSession();
-	return FinishSession(reservation, reservation.state->http_util->InitializeParameters(context, info));
+	if (reservation.auth_provider) {
+		return PrepareSession(std::move(reservation), context, info);
+	}
+	auto params = InitializeInTransaction(
+	    context, [&]() { return reservation.state->http_util->InitializeParameters(context, info); });
+	return FinishSession(reservation, std::move(params));
 }
 
-HTTPTransportManager::Session HTTPTransportManager::CreateSession(Context &context, KeyValueSecretReader &secret) {
+HTTPTransportManager::Session HTTPTransportManager::CreateSession(Context &context, optional_ptr<FileLookupInfo> info,
+                                                                  const shared_ptr<HTTPAuthProvider> &provider,
+                                                                  optional_ptr<KeyValueSecretReader> http_secret) {
 	ValidateDatabase(context.GetDatabase());
 	auto reservation = ReserveSession();
-	return FinishSession(reservation, reservation.state->http_util->InitializeParameters(context, secret));
+	reservation.auth_provider = provider;
+	return PrepareSession(std::move(reservation), context, info, http_secret);
+}
+
+void HTTPTransportManager::SetHTTPAuthProvider(const shared_ptr<HTTPAuthProvider> &provider) {
+	// Destructors may re-enter the manager.
+	shared_ptr<HTTPAuthProvider> retired_auth;
+	{
+		annotated_lock_guard<annotated_mutex> guard(lock);
+		if (clients.IsClosed()) {
+			throw InvalidInputException("HTTP transport manager is closed");
+		}
+		retired_auth = std::move(auth_provider);
+		auth_provider = provider;
+	}
+}
+
+shared_ptr<HTTPAuthProvider> HTTPTransportManager::GetHTTPAuthProvider() const {
+	annotated_lock_guard<annotated_mutex> guard(lock);
+	return auth_provider;
 }
 
 void HTTPTransportManager::SetHTTPUtil(const shared_ptr<HTTPUtil> &new_http_util) {
@@ -569,9 +635,11 @@ void HTTPTransportManager::Invalidate(optional_ptr<HTTPTransportManagerState> st
 }
 
 void HTTPTransportManager::Close() noexcept {
+	shared_ptr<HTTPAuthProvider> retired_auth;
 	{
 		annotated_lock_guard<annotated_mutex> guard(lock);
 		clients.Close();
+		retired_auth = std::move(auth_provider);
 	}
 	DisposeIdle(IdleFilter::ALL);
 }

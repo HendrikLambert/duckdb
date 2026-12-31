@@ -8,6 +8,7 @@
 #include "duckdb/common/file_lookup_info.hpp"
 #include "duckdb/common/exception/http_exception.hpp"
 #include "duckdb/main/http/http_transport_manager.hpp"
+#include "duckdb/main/http/http_auth_provider.hpp"
 #include "duckdb/main/http/http_transport_manager_state.hpp"
 #include "duckdb/main/extension/linked_extension_registry.hpp"
 #include "duckdb/main/extension/extension_loader.hpp"
@@ -350,6 +351,8 @@ class MockHTTPParams : public HTTPParams {
 public:
 	explicit MockHTTPParams(HTTPUtil &http_util) : HTTPParams(http_util) {
 	}
+	explicit MockHTTPParams(const HTTPParams &params) : HTTPParams(params) {
+	}
 
 public:
 	void SetReuseDomain(idx_t reuse_domain) {
@@ -382,6 +385,17 @@ public:
 		result->retries = state->retries;
 		result->retry_wait_ms = state->retry_wait_ms;
 		return unique_ptr<HTTPParams>(std::move(result));
+	}
+
+	unique_ptr<HTTPParams> InitializePreparedParameters(Context &context, unique_ptr<HTTPParams> params) override {
+		if (state->callback) {
+			state->callback();
+		}
+		state->initialized_with_context.push_back(context.IsClient());
+		auto result = make_uniq<MockHTTPParams>(*params);
+		result->retries = state->retries;
+		result->retry_wait_ms = state->retry_wait_ms;
+		return std::move(result);
 	}
 
 	unique_ptr<HTTPClient> InitializeClientExtended(HTTPParams &, const string &origin,
@@ -433,6 +447,390 @@ public:
 	string name;
 	shared_ptr<MockTransportState> state;
 };
+
+TEST_CASE("HTTP sessions capture auth independently of transport", "[http_transport_manager]") {
+	DuckDB db(nullptr);
+	auto &config = db.instance->config;
+	auto &manager = config.GetHTTPTransportManager();
+	auto transport = make_shared_ptr<MockHTTPUtil>(HTTPTransportReusePolicy::SHARED);
+	config.SetHTTPUtil(transport);
+	CHECK_FALSE(config.GetHTTPAuthProvider());
+	auto without_auth = manager.CreateSession(*db.instance, "http://mock.test/");
+	CHECK_FALSE(without_auth.Parameters().GetAuthProvider());
+
+	auto first = make_shared_ptr<HTTPAuthProvider>();
+	auto second = make_shared_ptr<HTTPAuthProvider>();
+	config.SetHTTPAuthProvider(first);
+	transport->state->callback = [&]() {
+		config.SetHTTPAuthProvider(second);
+	};
+	auto captured = manager.CreateSession(*db.instance, "http://mock.test/");
+	transport->state->callback = nullptr;
+	CHECK(captured.Parameters().GetAuthProvider() == first);
+	CHECK(config.GetHTTPAuthProvider() == second);
+
+	auto next = manager.CreateSession(*db.instance, "http://mock.test/");
+	CHECK(next.Parameters().GetAuthProvider() == second);
+	config.SetHTTPAuthProvider(nullptr);
+	CHECK_FALSE(config.GetHTTPAuthProvider());
+	auto cleared = manager.CreateSession(*db.instance, "http://mock.test/");
+	CHECK_FALSE(cleared.Parameters().GetAuthProvider());
+	CHECK(captured.Parameters().GetAuthProvider() == first);
+	CHECK(next.Parameters().GetAuthProvider() == second);
+	CHECK(&config.GetHTTPUtil() == transport.get());
+
+	config.SetHTTPUtil(make_shared_ptr<MockHTTPUtil>(HTTPTransportReusePolicy::SHARED));
+	CHECK(captured.Parameters().GetAuthProvider() == first);
+	CHECK(&captured.Parameters().http_util == transport.get());
+}
+
+class MockAuthProvider : public HTTPAuthProvider {
+public:
+	PreparedHTTPAuth Prepare(Context &context, optional_ptr<FileLookupInfo>) override {
+		PreparedHTTPAuth result;
+		result.state = make_shared_ptr<HTTPAuthState>();
+		if (select_options) {
+			result.http_options = select_options(context);
+		}
+		prepared.push_back(result.state);
+		return result;
+	}
+
+	void Authenticate(optional_ptr<const HTTPAuthState> state, const BaseRequest &, HTTPHeaders &headers) override {
+		CHECK(state.get() == prepared.back().get());
+		headers.InsertIfAbsent("Authorization", "attempt " + to_string(++authenticated));
+	}
+
+public:
+	std::function<unique_ptr<KeyValueSecretReader>(Context &)> select_options;
+	vector<shared_ptr<const HTTPAuthState>> prepared;
+	idx_t authenticated = 0;
+};
+
+TEST_CASE("HTTP sessions apply options from the selected secret", "[http_transport_manager]") {
+	DuckDB db(nullptr);
+	Connection connection(db);
+	auto &config = db.instance->config;
+	auto &manager = config.GetHTTPTransportManager();
+	config.SetHTTPUtil(make_shared_ptr<MockHTTPUtil>(HTTPTransportReusePolicy::SHARED));
+	if (!config.HasExtensionOption("extra_http_headers")) {
+		config.AddExtensionOption("extra_http_headers", "",
+		                          LogicalType::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR));
+	}
+	REQUIRE_NO_FAIL(connection.Query("SET allow_persistent_secrets=false"));
+	REQUIRE_NO_FAIL(connection.Query("SET http_proxy='setting.test:1'"));
+	REQUIRE_NO_FAIL(connection.Query("SET http_proxy_username='setting_user'"));
+	REQUIRE_NO_FAIL(connection.Query("SET http_proxy_password='setting_password'"));
+	REQUIRE_NO_FAIL(connection.Query("SET extra_http_headers=MAP {'X-Setting': 'setting', 'X-Shared': 'setting'}"));
+	REQUIRE_NO_FAIL(connection.Query("CREATE SECRET (TYPE http, SCOPE 'http://mock.test/', HTTP_PROXY 'secret.test:2', "
+	                                 "HTTP_PROXY_USERNAME '', VERIFY_SSL false, "
+	                                 "EXTRA_HTTP_HEADERS MAP {'X-Secret': 'secret', 'X-Shared': 'secret'})"));
+
+	auto &context = connection.context->GetContext();
+	FileLookupInfo info("http://mock.test/file");
+	auto auth = make_shared_ptr<MockAuthProvider>();
+	KeyValueSecret named_secret({}, "custom", "config", "named");
+	auto name_secret = [&](Context &context) {
+		return make_uniq<KeyValueSecretReader>(named_secret, context);
+	};
+	auto check_http_secret = [](const HTTPParams &params) {
+		CHECK(params.http_proxy == "secret.test");
+		CHECK(params.http_proxy_port == 2);
+		CHECK(params.http_proxy_username.empty());
+		CHECK(params.http_proxy_password == "setting_password");
+		CHECK(params.override_verify_ssl);
+		CHECK_FALSE(params.verify_ssl);
+		CHECK(params.extra_headers ==
+		      unordered_map<string, string> {{"X-Setting", "setting"}, {"X-Secret", "secret"}, {"X-Shared", "secret"}});
+	};
+
+	SECTION("auth none ignores the default provider") {
+		config.SetHTTPAuthProvider(auth);
+		auto session = manager.CreateSession(context, &info, nullptr);
+		check_http_secret(session.Parameters());
+		CHECK_FALSE(session.Parameters().GetAuthProvider());
+		CHECK_FALSE(session.Parameters().GetAuthState());
+	}
+	SECTION("a provider without a choice uses the http secret") {
+		auto session = manager.CreateSession(context, &info, auth);
+		check_http_secret(session.Parameters());
+		CHECK(session.Parameters().GetAuthProvider() == auth);
+		CHECK(session.Parameters().GetAuthState());
+	}
+	SECTION("a provider names a secret of another type") {
+		named_secret.secret_map["http_proxy"] = Value("");
+		named_secret.secret_map["http_proxy_username"] = Value("named_user");
+		named_secret.secret_map["extra_http_headers"] =
+		    Value::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR, {Value("X-Shared")}, {Value("named")});
+		auth->select_options = name_secret;
+		auto session = manager.CreateSession(context, &info, auth);
+		auto &params = session.Parameters();
+		CHECK(params.http_proxy == "setting.test");
+		CHECK(params.http_proxy_port == 1);
+		CHECK(params.http_proxy_username == "named_user");
+		CHECK(params.http_proxy_password == "setting_password");
+		CHECK_FALSE(params.override_verify_ssl);
+		CHECK(params.verify_ssl);
+		CHECK(params.extra_headers == unordered_map<string, string> {{"X-Setting", "setting"}, {"X-Shared", "named"}});
+	}
+	SECTION("a named reader without a match does not fall back") {
+		auth->select_options = [](Context &context) {
+			FileLookupInfo other("http://other.test/");
+			return make_uniq<KeyValueSecretReader>(context, &other, "http");
+		};
+		auto session = manager.CreateSession(context, &info, auth);
+		auto &params = session.Parameters();
+		CHECK(params.http_proxy == "setting.test");
+		CHECK(params.http_proxy_username == "setting_user");
+		CHECK_FALSE(params.override_verify_ssl);
+		CHECK(params.verify_ssl);
+		CHECK(params.extra_headers ==
+		      unordered_map<string, string> {{"X-Setting", "setting"}, {"X-Shared", "setting"}});
+	}
+	SECTION("the caller's secret wins over the provider and the lookup") {
+		named_secret.secret_map["http_proxy_username"] = Value("caller_user");
+		KeyValueSecretReader http_secret(named_secret, context);
+		KeyValueSecret provider_secret({}, "custom", "config", "provider");
+		provider_secret.secret_map["http_proxy_username"] = Value("provider_user");
+		auth->select_options = [&](Context &context) {
+			return make_uniq<KeyValueSecretReader>(provider_secret, context);
+		};
+		for (const auto &provider : {shared_ptr<HTTPAuthProvider>(), shared_ptr<HTTPAuthProvider>(auth)}) {
+			auto session = manager.CreateSession(context, &info, provider, http_secret);
+			auto &params = session.Parameters();
+			CHECK(params.http_proxy == "setting.test");
+			CHECK(params.http_proxy_username == "caller_user");
+			CHECK_FALSE(params.override_verify_ssl);
+			CHECK(params.GetAuthProvider() == provider);
+		}
+		CHECK(auth->prepared.size() == 1);
+	}
+	SECTION("the caller can choose no secret") {
+		KeyValueSecretReader no_secret(db.instance->GetContext(), nullptr, nullptr, 0);
+		auth->select_options = name_secret;
+		named_secret.secret_map["http_proxy_username"] = Value("named_user");
+		auto session = manager.CreateSession(context, &info, auth, no_secret);
+		auto &params = session.Parameters();
+		CHECK(params.http_proxy == "setting.test");
+		CHECK(params.http_proxy_username == "setting_user");
+		CHECK_FALSE(params.override_verify_ssl);
+		CHECK(params.extra_headers ==
+		      unordered_map<string, string> {{"X-Setting", "setting"}, {"X-Shared", "setting"}});
+	}
+	SECTION("invalid extra headers are rejected") {
+		auth->select_options = name_secret;
+		auto &headers = named_secret.secret_map["extra_http_headers"];
+		CHECK(manager.CreateSession(context, &info, auth).Parameters().extra_headers.size() == 2);
+		headers = Value("X-Shared: named");
+		CHECK_THROWS_WITH(manager.CreateSession(context, &info, auth),
+		                  Catch::Contains("extra_http_headers must be a MAP(VARCHAR, VARCHAR), got"));
+		headers =
+		    Value::MAP(LogicalType::VARCHAR, LogicalType::VARCHAR, {Value("X-Null")}, {Value(LogicalType::VARCHAR)});
+		CHECK_THROWS_WITH(manager.CreateSession(context, &info, auth), Catch::Contains("must not be NULL"));
+
+		REQUIRE_NO_FAIL(connection.Query("SET extra_http_headers=MAP {'X-Null': NULL}"));
+		CHECK_THROWS_WITH(manager.CreateSession(context, &info, nullptr), Catch::Contains("must not be NULL"));
+	}
+}
+
+TEST_CASE("HTTP sessions with a chosen secret and no auth do not look up secrets", "[http_transport_manager]") {
+	DuckDB db(nullptr);
+	Connection connection(db);
+	db.instance->config.SetHTTPUtil(make_shared_ptr<MockHTTPUtil>(HTTPTransportReusePolicy::SHARED));
+	KeyValueSecretReader no_secret(db.instance->GetContext(), nullptr, nullptr, 0);
+	auto session = db.instance->config.GetHTTPTransportManager().CreateSession(connection.context->GetContext(),
+	                                                                           nullptr, nullptr, no_secret);
+	// The first lookup locks this setting.
+	REQUIRE_NO_FAIL(connection.Query("SET allow_persistent_secrets=false"));
+}
+
+TEST_CASE("HTTP requests are authenticated once per attempt", "[http_transport_manager]") {
+	DuckDB db(nullptr);
+	Connection connection(db);
+	REQUIRE_NO_FAIL(connection.Query("SET allow_persistent_secrets=false"));
+	auto transport = make_shared_ptr<MockHTTPUtil>(HTTPTransportReusePolicy::SHARED);
+	transport->state->retries = 1;
+	transport->state->retry_wait_ms = 0;
+	vector<string> sent;
+	transport->state->get_callback = [&](GetRequestInfo &info) {
+		sent.push_back(info.headers.GetHeaderValue("Authorization"));
+		return make_uniq<HTTPResponse>(sent.size() == 1 ? HTTPStatusCode::InternalServerError_500
+		                                                : HTTPStatusCode::OK_200);
+	};
+	db.instance->config.SetHTTPUtil(transport);
+	auto auth = make_shared_ptr<MockAuthProvider>();
+	auto session =
+	    db.instance->config.GetHTTPTransportManager().CreateSession(db.instance->GetContext(), nullptr, auth);
+	GetRequestInfo request("http://mock.test/authenticate", HTTPHeaders(), session.Parameters());
+	request.headers.InsertIfAbsent("X-Request", "kept");
+	CHECK(session.Request(request)->Success());
+	CHECK(auth->prepared.size() == 1);
+	CHECK(auth->authenticated == 2);
+	CHECK(sent == vector<string> {"attempt 1", "attempt 2"});
+	CHECK_FALSE(request.headers.HasHeader("Authorization"));
+	CHECK(request.headers.GetHeaderValue("X-Request") == "kept");
+}
+
+TEST_CASE("A failed authentication does not send or retry the request", "[http_transport_manager]") {
+	class FailingAuthProvider : public MockAuthProvider {
+	public:
+		void Authenticate(optional_ptr<const HTTPAuthState> state, const BaseRequest &request,
+		                  HTTPHeaders &headers) override {
+			MockAuthProvider::Authenticate(state, request, headers);
+			headers.Set("X-Request", "changed");
+			throw IOException("mock authenticate failure");
+		}
+	};
+	DuckDB db(nullptr);
+	Connection connection(db);
+	REQUIRE_NO_FAIL(connection.Query("SET allow_persistent_secrets=false"));
+	auto transport = make_shared_ptr<MockHTTPUtil>(HTTPTransportReusePolicy::SHARED);
+	transport->state->retries = 2;
+	transport->state->retry_wait_ms = 0;
+	db.instance->config.SetHTTPUtil(transport);
+	auto auth = make_shared_ptr<FailingAuthProvider>();
+	auto session =
+	    db.instance->config.GetHTTPTransportManager().CreateSession(db.instance->GetContext(), nullptr, auth);
+	GetRequestInfo request("http://mock.test/authenticate", HTTPHeaders(), session.Parameters());
+	request.headers.Append("X-Request", "first");
+	request.headers.Append("X-Request", "second");
+	CHECK_THROWS_WITH(session.Request(request), Catch::Contains("mock authenticate failure"));
+	CHECK(auth->authenticated == 1);
+	CHECK(transport->state->requests_started == 0);
+	CHECK_FALSE(request.headers.HasHeader("Authorization"));
+	CHECK(request.headers.GetHeaderValues("X-Request") == vector<string> {"first", "second"});
+}
+
+TEST_CASE("HTTP session creation leaves no transaction open", "[http_transport_manager]") {
+	DuckDB db(nullptr);
+	Connection connection(db);
+	REQUIRE_NO_FAIL(connection.Query("SET allow_persistent_secrets=false"));
+	auto &config = db.instance->config;
+	auto &manager = config.GetHTTPTransportManager();
+	auto transport = make_shared_ptr<MockHTTPUtil>(HTTPTransportReusePolicy::SHARED);
+	config.SetHTTPUtil(transport);
+	auto &client = *connection.context;
+	auto &context = client.GetContext();
+	auto auth = make_shared_ptr<MockAuthProvider>();
+	idx_t active_transactions = 0;
+	auto observe_transaction = [&]() {
+		active_transactions += client.transaction.HasActiveTransaction();
+	};
+	REQUIRE_FALSE(client.transaction.HasActiveTransaction());
+
+	SECTION("success without an auth provider") {
+		transport->state->callback = observe_transaction;
+		manager.CreateSession(client, "http://mock.test/");
+	}
+	SECTION("success with an auth provider") {
+		transport->state->callback = observe_transaction;
+		manager.CreateSession(context, nullptr, auth);
+	}
+	SECTION("Prepare throws") {
+		auth->select_options = [&](Context &) -> unique_ptr<KeyValueSecretReader> {
+			observe_transaction();
+			throw IOException("mock prepare failure");
+		};
+		CHECK_THROWS_WITH(manager.CreateSession(context, nullptr, auth), Catch::Contains("mock prepare failure"));
+	}
+	SECTION("initialization throws") {
+		transport->state->callback = [&]() {
+			observe_transaction();
+			throw IOException("mock initialization failure");
+		};
+		CHECK_THROWS_WITH(manager.CreateSession(client, "http://mock.test/"),
+		                  Catch::Contains("mock initialization failure"));
+		CHECK(active_transactions == 1);
+		active_transactions = 0;
+		CHECK_FALSE(client.transaction.HasActiveTransaction());
+		CHECK_THROWS_WITH(manager.CreateSession(context, nullptr, auth),
+		                  Catch::Contains("mock initialization failure"));
+	}
+	CHECK(active_transactions == 1);
+	CHECK_FALSE(client.transaction.HasActiveTransaction());
+	CHECK(client.transaction.IsAutoCommit());
+	REQUIRE_NO_FAIL(connection.Query("BEGIN TRANSACTION"));
+	REQUIRE_NO_FAIL(connection.Query("COMMIT"));
+}
+
+class SessionCreatingState : public ClientContextState {
+public:
+	void TransactionCommit(MetaTransaction &, ClientContext &context) override {
+		CreateSessions(context, "commit");
+	}
+	void TransactionRollback(MetaTransaction &, ClientContext &context) override {
+		CreateSessions(context, "rollback");
+	}
+
+private:
+	void CreateSessions(ClientContext &context, const string &event) {
+		auto &manager = context.db->config.GetHTTPTransportManager();
+		manager.CreateSession(context, "http://mock.test/");
+		events.push_back(event);
+		try {
+			// Looks up an http secret, which needs a transaction.
+			manager.CreateSession(context.GetContext(), nullptr, nullptr);
+		} catch (std::exception &) {
+			failed_lookups++;
+		}
+	}
+
+public:
+	vector<string> events;
+	idx_t failed_lookups = 0;
+};
+
+TEST_CASE("HTTP sessions can be created while a transaction ends", "[http_transport_manager]") {
+	struct TestState {
+		TestState() : db(nullptr), connection(db), sessions(make_shared_ptr<SessionCreatingState>()) {
+		}
+
+		DuckDB db;
+		Connection connection;
+		shared_ptr<SessionCreatingState> sessions;
+		string error;
+		std::promise<void> finished;
+	};
+	auto state = make_shared_ptr<TestState>();
+	REQUIRE_NO_FAIL(state->connection.Query("SET allow_persistent_secrets=false"));
+	state->db.instance->config.SetHTTPUtil(make_shared_ptr<MockHTTPUtil>(HTTPTransportReusePolicy::SHARED));
+	state->connection.context->GetContext().GetRegisteredState().Insert("http_sessions", state->sessions);
+
+	vector<string> queries;
+	vector<string> expected;
+	SECTION("commit") {
+		queries = {"BEGIN TRANSACTION", "COMMIT"};
+		expected = {"commit"};
+	}
+	SECTION("rollback") {
+		queries = {"BEGIN TRANSACTION", "ROLLBACK"};
+		expected = {"rollback"};
+	}
+	SECTION("auto-commit") {
+		queries = {"SELECT 42"};
+		expected = {"commit"};
+	}
+
+	// Detached and owns the state, so a deadlock only fails this test.
+	auto finished = state->finished.get_future();
+	std::thread([state, queries]() {
+		for (auto &query : queries) {
+			auto result = state->connection.Query(query);
+			if (result->HasError()) {
+				state->error = result->GetError();
+				break;
+			}
+		}
+		state->finished.set_value();
+	}).detach();
+	if (finished.wait_for(std::chrono::seconds(30)) != std::future_status::ready) {
+		FAIL("Creating an HTTP session while a transaction ends deadlocked");
+	}
+	CHECK(state->error.empty());
+	CHECK(state->sessions->events == expected);
+	CHECK(state->sessions->failed_lookups == expected.size());
+	CHECK_FALSE(state->connection.context->transaction.HasActiveTransaction());
+}
 
 TEST_CASE("HTTP dispatch metrics are reset and recorded without logging", "[http_transport_manager]") {
 	DuckDB db(nullptr);
