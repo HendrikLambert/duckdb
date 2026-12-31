@@ -77,7 +77,7 @@ functions:
       Selects the authentication provider, replacing the instance's default for these sessions. The two are never
       combined. NULL disables automatic authentication. Secrets can then still supply proxy, TLS and header values.
 
-      Selecting a provider freezes its definition. It requires a name and an authenticate callback.
+      This copies the definition of the provider, which requires a name and an authenticate callback.
     role: setter
     belongs_to: http_session_options
     parameters:
@@ -86,7 +86,7 @@ functions:
         description: The session options.
       provider:
         type: http_auth_provider
-        description: The provider to use, or NULL for no authentication. Retained independently of the definition.
+        description: The provider to use, or NULL for no authentication.
       err:
         type: error_info
         indirection: 1

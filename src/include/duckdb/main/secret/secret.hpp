@@ -282,6 +282,8 @@ class KeyValueSecretReader {
 public:
 	//! Manually pass in a secret reference
 	KeyValueSecretReader(const KeyValueSecret &secret_p, Context &context_p);
+	//! Same, but keeps the secret alive
+	KeyValueSecretReader(unique_ptr<const KeyValueSecret> secret_p, Context &context_p);
 
 	//! Initializes the KeyValueSecretReader by fetching the secret automatically
 	KeyValueSecretReader(Context &context_p, optional_ptr<FileLookupInfo> info, const char **secret_types,

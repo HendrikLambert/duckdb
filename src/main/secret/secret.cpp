@@ -216,6 +216,14 @@ KeyValueSecretReader::KeyValueSecretReader(const KeyValueSecret &secret_p, Conte
 	context = &context_p;
 }
 
+KeyValueSecretReader::KeyValueSecretReader(unique_ptr<const KeyValueSecret> secret_p, Context &context_p)
+    : secret_entry(make_shared_ptr<SecretEntry>(std::move(secret_p))) {
+	// The entry holds a copy of the secret.
+	secret = secret_entry->secret->Cast<KeyValueSecret>();
+	db = &context_p.GetDatabase();
+	context = &context_p;
+}
+
 KeyValueSecretReader::KeyValueSecretReader(Context &context_p, optional_ptr<FileLookupInfo> info,
                                            const char **secret_types, idx_t secret_types_len) {
 	db = &context_p.GetDatabase();

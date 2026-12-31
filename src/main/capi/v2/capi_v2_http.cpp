@@ -365,6 +365,118 @@ static auto Convert(shared_ptr<CV2HTTPBudget> *budget) -> duckdb_v2_http_budget_
 	return reinterpret_cast<duckdb_v2_http_budget_handle>(budget);
 }
 
+struct CV2HTTPAuthState : public HTTPAuthState {
+	explicit CV2HTTPAuthState(const duckdb_v2_opaque &state) : data(state.ptr, state.destroy, state.equals) {
+	}
+
+	CV2UserData data;
+};
+
+struct CV2HTTPAuthProviderConfig {
+	string name;
+	duckdb_v2_http_auth_provider_prepare_callback_fn prepare = nullptr;
+	duckdb_v2_http_auth_provider_authenticate_callback_fn authenticate = nullptr;
+	shared_ptr<CV2UserData> user_data;
+};
+
+class CV2CallbackHTTPAuthProvider final : public HTTPAuthProvider {
+public:
+	explicit CV2CallbackHTTPAuthProvider(CV2HTTPAuthProviderConfig config_p) : config(std::move(config_p)) {
+		if (config.name.empty()) {
+			throw InvalidInputException("An HTTP authentication provider must have a name");
+		}
+		if (!config.authenticate) {
+			throw InvalidInputException("HTTP authentication provider \"%s\" must have an authenticate callback",
+			                            config.name);
+		}
+	}
+
+	string GetName() const override {
+		return config.name;
+	}
+
+	PreparedHTTPAuth Prepare(Context &context, optional_ptr<FileLookupInfo> info) override {
+		PreparedHTTPAuth result;
+		if (!config.prepare) {
+			return result;
+		}
+		// A C API context cannot represent a database without a connection.
+		auto client = context.TryGetClientContext();
+		if (!client) {
+			throw InvalidInputException(
+			    "HTTP authentication provider \"%s\" cannot prepare credentials without a connection", config.name);
+		}
+		CV2CallbackContext callback_context(*client);
+		const auto path = info ? info->file.path : string();
+		string secret_name;
+		const auto has_secret_name =
+		    info && info->file.extended_info && info->file.extended_info->TryGetSecretName(secret_name);
+
+		duckdb_v2_opaque state = {};
+		duckdb_v2_secret_handle secret = nullptr;
+		bool has_secret = false;
+		CV2ErrorInfo error;
+		auto error_slot = Convert(&error);
+		config.prepare(GetUserData(), Convert(&callback_context), path.data(), path.size(),
+		               has_secret_name ? secret_name.data() : nullptr, secret_name.size(), &state, &secret, &has_secret,
+		               &error_slot);
+		// Take ownership before reporting an error.
+		result.state = make_shared_ptr<CV2HTTPAuthState>(state);
+		unique_ptr<KeyValueSecret> http_secret;
+		if (secret) {
+			http_secret = CopySecret(secret);
+			duckdb_v2_secret_destroy(&secret);
+		}
+		if (error.HasError()) {
+			error.ThrowAsException();
+		}
+		if (has_secret) {
+			result.http_options = http_secret ? make_uniq<KeyValueSecretReader>(std::move(http_secret), context)
+			                                  : make_uniq<KeyValueSecretReader>(context, nullptr, nullptr, 0);
+		}
+		return result;
+	}
+
+	void Authenticate(optional_ptr<const HTTPAuthState> state, const BaseRequest &request,
+	                  HTTPHeaders &headers) override {
+		const auto state_data = state ? static_cast<const CV2HTTPAuthState &>(*state).data.GetData() : nullptr;
+		CV2HTTPRequest request_view(request);
+		CV2HTTPHeaders headers_view(headers);
+		InvokeWithErrorSlot([&](duckdb_v2_error_info_handle *err) {
+			config.authenticate(GetUserData(), state_data, Convert(&request_view), Convert(&headers_view), err);
+		});
+	}
+
+private:
+	void *GetUserData() const {
+		return config.user_data ? config.user_data->GetData() : nullptr;
+	}
+
+private:
+	const CV2HTTPAuthProviderConfig config;
+};
+
+struct CV2HTTPAuthProvider {
+	explicit CV2HTTPAuthProvider(DatabaseInstance &db) : db(db) {
+	}
+
+	// Copies the configuration, later changes to it have no effect on the result.
+	shared_ptr<HTTPAuthProvider> Build() const {
+		return make_shared_ptr<CV2CallbackHTTPAuthProvider>(config);
+	}
+
+	DatabaseInstance &db;
+	CV2HTTPAuthProviderConfig config;
+};
+
+static auto Convert(duckdb_v2_http_auth_provider_handle provider) -> CV2HTTPAuthProvider * {
+	return reinterpret_cast<CV2HTTPAuthProvider *>(provider);
+}
+
+static auto Convert(CV2HTTPAuthProvider *provider) -> duckdb_v2_http_auth_provider_handle {
+	return reinterpret_cast<duckdb_v2_http_auth_provider_handle>(provider);
+}
+
 static auto Convert(duckdb_v2_http_session_options_handle options) -> CV2HTTPSessionOptions * {
 	return reinterpret_cast<CV2HTTPSessionOptions *>(options);
 }
@@ -423,6 +535,67 @@ static DUCKDB_V2_ERROR CreateHTTPSession(CV2Context &context, const char *path, 
 
 using namespace duckdb::capiv2;
 
+DUCKDB_V2_ERROR duckdb_v2_http_auth_provider_create(duckdb_v2_factory_handle factory,
+                                                    duckdb_v2_http_auth_provider_handle *provider,
+                                                    duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(provider);
+	*provider = nullptr;
+	DUCKDB_CHECK_ARG(factory);
+	return WithErrorHandler(err, [&]() {
+		*provider = Convert(duckdb::make_uniq<CV2HTTPAuthProvider>(Convert(factory)->GetDatabase()).release());
+	});
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_auth_provider_set_name(duckdb_v2_http_auth_provider_handle provider, const char *name,
+                                                      idx_t name_length, duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(provider);
+	DUCKDB_CHECK_STR_ARG(name, name_length);
+	return WithErrorHandler(err, [&]() { Convert(provider)->config.name = std::string(Convert(name, name_length)); });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_auth_provider_set_user_data(duckdb_v2_http_auth_provider_handle provider,
+                                                           duckdb_v2_opaque *data, duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(provider);
+	DUCKDB_CHECK_ARG(data);
+	return WithErrorHandler(err, [&]() {
+		Convert(provider)->config.user_data =
+		    duckdb::make_shared_ptr<CV2UserData>(data->ptr, data->destroy, data->equals);
+	});
+}
+
+DUCKDB_V2_ERROR
+duckdb_v2_http_auth_provider_set_prepare_callback(duckdb_v2_http_auth_provider_handle provider,
+                                                  duckdb_v2_http_auth_provider_prepare_callback_fn callback,
+                                                  duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(provider);
+	return WithErrorHandler(err, [&]() { Convert(provider)->config.prepare = callback; });
+}
+
+DUCKDB_V2_ERROR
+duckdb_v2_http_auth_provider_set_authenticate_callback(duckdb_v2_http_auth_provider_handle provider,
+                                                       duckdb_v2_http_auth_provider_authenticate_callback_fn callback,
+                                                       duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(provider);
+	return WithErrorHandler(err, [&]() { Convert(provider)->config.authenticate = callback; });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_auth_provider_register(duckdb_v2_http_auth_provider_handle provider,
+                                                      duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(provider);
+	return WithErrorHandler(err, [&]() {
+		auto &self = *Convert(provider);
+		self.db.config.SetHTTPAuthProvider(self.Build());
+	});
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_auth_provider_destroy(duckdb_v2_http_auth_provider_handle *provider) {
+	if (provider && *provider) {
+		delete Convert(*provider);
+		*provider = nullptr;
+	}
+	return DUCKDB_V2_ERROR_NONE;
+}
+
 DUCKDB_V2_ERROR duckdb_v2_http_session_options_create(duckdb_v2_factory_handle factory,
                                                       duckdb_v2_http_session_options_handle *options,
                                                       duckdb_v2_error_info_handle *err) {
@@ -444,12 +617,8 @@ DUCKDB_V2_ERROR duckdb_v2_http_session_options_set_auth_provider(duckdb_v2_http_
                                                                  duckdb_v2_http_auth_provider_handle provider,
                                                                  duckdb_v2_error_info_handle *err) {
 	DUCKDB_CHECK_ARG(options);
-	return WithErrorHandler(err, [&]() {
-		if (provider) {
-			throw duckdb::NotImplementedException("HTTP authentication providers are not supported yet");
-		}
-		Convert(options)->auth_provider = nullptr;
-	});
+	return WithErrorHandler(
+	    err, [&]() { Convert(options)->auth_provider = provider ? Convert(provider)->Build() : nullptr; });
 }
 
 DUCKDB_V2_ERROR duckdb_v2_http_session_options_set_http_secret(duckdb_v2_http_session_options_handle options,
