@@ -5,35 +5,40 @@
 #include "duckdb/main/http/http_transport_manager.hpp"
 #include "duckdb/main/secret/secret.hpp"
 
+#include <cmath>
 #include <iterator>
 #include <utility>
 
 namespace duckdb::capiv2 {
 
-class CV2HTTPHeaders {
+// Borrows headers or statistics, read-only when created from a const value.
+template <class T>
+class CV2HTTPView {
 public:
-	explicit CV2HTTPHeaders(HTTPHeaders &headers) : headers(headers), mutable_headers(headers) {
+	explicit CV2HTTPView(T &value) : value(value), mutable_value(value) {
 	}
-	explicit CV2HTTPHeaders(const HTTPHeaders &headers) : headers(headers) {
+	explicit CV2HTTPView(const T &value) : value(value) {
 	}
 
 public:
-	const HTTPHeaders &Get() const {
-		return headers;
+	const T &Get() const {
+		return value;
 	}
 
-	HTTPHeaders &GetMutable() {
-		if (!mutable_headers) {
-			throw InvalidInputException("Cannot modify const HTTP headers");
+	T &GetMutable() {
+		if (!mutable_value) {
+			throw InvalidInputException("Cannot modify const HTTP headers or statistics");
 		}
-		return *mutable_headers;
+		return *mutable_value;
 	}
 
 private:
-	const HTTPHeaders &headers;
-	// Not set for read-only headers.
-	optional_ptr<HTTPHeaders> mutable_headers;
+	const T &value;
+	optional_ptr<T> mutable_value;
 };
+
+using CV2HTTPHeaders = CV2HTTPView<HTTPHeaders>;
+using CV2HTTPStatistics = CV2HTTPView<HTTPRequestMetrics>;
 
 struct CV2HTTPSession {
 	explicit CV2HTTPSession(HTTPTransportManager::Session session_p)
@@ -213,11 +218,13 @@ private:
 
 class CV2HTTPResponse {
 public:
-	explicit CV2HTTPResponse(unique_ptr<const HTTPResponse> owned_p)
-	    : owned(std::move(owned_p)), response(*owned), headers(response.headers) {
+	CV2HTTPResponse(unique_ptr<const HTTPResponse> owned_p, const HTTPRequestMetrics &metrics)
+	    : owned(std::move(owned_p)), response(*owned), headers(response.headers), metrics(metrics),
+	      statistics(this->metrics) {
 	}
 
-	explicit CV2HTTPResponse(const HTTPResponse &response) : response(response), headers(response.headers) {
+	CV2HTTPResponse(const HTTPResponse &response, const HTTPRequestMetrics &metrics)
+	    : response(response), headers(response.headers), metrics(metrics), statistics(this->metrics) {
 	}
 
 public:
@@ -229,6 +236,10 @@ public:
 		return headers;
 	}
 
+	CV2HTTPStatistics &GetStatistics() {
+		return statistics;
+	}
+
 	bool IsOwned() const {
 		return owned != nullptr;
 	}
@@ -238,6 +249,9 @@ private:
 	unique_ptr<const HTTPResponse> owned;
 	const HTTPResponse &response;
 	CV2HTTPHeaders headers;
+	// A copy, the request overwrites its own with every attempt.
+	const HTTPRequestMetrics metrics;
+	CV2HTTPStatistics statistics;
 };
 
 static auto Convert(duckdb_v2_http_response_handle response) -> CV2HTTPResponse * {
@@ -246,6 +260,20 @@ static auto Convert(duckdb_v2_http_response_handle response) -> CV2HTTPResponse 
 
 static auto Convert(CV2HTTPResponse *response) -> duckdb_v2_http_response_handle {
 	return reinterpret_cast<duckdb_v2_http_response_handle>(response);
+}
+
+static auto Convert(duckdb_v2_http_statistics_handle statistics) -> CV2HTTPStatistics * {
+	return reinterpret_cast<CV2HTTPStatistics *>(statistics);
+}
+
+static auto Convert(CV2HTTPStatistics *statistics) -> duckdb_v2_http_statistics_handle {
+	return reinterpret_cast<duckdb_v2_http_statistics_handle>(statistics);
+}
+
+template <class SOURCE, class TARGET>
+static void ReadMetric(const optional<SOURCE> &source, TARGET *value, bool *is_known) {
+	*is_known = source.has_value();
+	*value = source ? static_cast<TARGET>(*source) : TARGET(0);
 }
 
 static DUCKDB_V2_HTTP_RETRY_STOP_REASON Convert(HTTPRetryStopReason reason) {
@@ -895,7 +923,7 @@ DUCKDB_V2_ERROR duckdb_v2_http_request_set_on_headers(duckdb_v2_http_request_han
 			return;
 		}
 		self.request->response_headers_handler = [&self, callback, user_data](const duckdb::HTTPResponse &response) {
-			CV2HTTPResponse view(response);
+			CV2HTTPResponse view(response, self.request->metrics);
 			DUCKDB_V2_HTTP_RESPONSE_ACTION action;
 			InvokeWithErrorSlot([&](duckdb_v2_error_info_handle *slot) {
 				action = callback(Convert(&view), user_data, slot);
@@ -943,7 +971,8 @@ DUCKDB_V2_ERROR duckdb_v2_http_request_send(duckdb_v2_http_request_handle reques
 		self.request->retry_budget = budget ? &budget->budget : nullptr;
 		self.callback_error = DUCKDB_V2_ERROR_NONE;
 		try {
-			auto result = duckdb::make_uniq<CV2HTTPResponse>(SendRequest(self));
+			auto native_response = SendRequest(self);
+			auto result = duckdb::make_uniq<CV2HTTPResponse>(std::move(native_response), self.request->metrics);
 			*response = Convert(result.release());
 		} catch (...) {
 			callback_error = self.callback_error;
@@ -1043,6 +1072,70 @@ DUCKDB_V2_ERROR duckdb_v2_http_response_get_retry_stop_reason(duckdb_v2_http_res
 	DUCKDB_CHECK_ARG(response);
 	DUCKDB_CHECK_ARG(reason);
 	return WithErrorHandler(err, [&]() { *reason = Convert(Convert(response)->Get().retry_stop_reason); });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_response_get_statistics(duckdb_v2_http_response_handle response,
+                                                       duckdb_v2_http_statistics_handle *statistics,
+                                                       duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(statistics);
+	*statistics = nullptr;
+	DUCKDB_CHECK_ARG(response);
+	return WithErrorHandler(err, [&]() { *statistics = Convert(&Convert(response)->GetStatistics()); });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_statistics_get_start_time(duckdb_v2_http_statistics_handle statistics,
+                                                         int64_t *start_time, bool *is_known,
+                                                         duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(statistics);
+	DUCKDB_CHECK_ARG(start_time);
+	DUCKDB_CHECK_ARG(is_known);
+	return WithErrorHandler(err, [&]() { ReadMetric(Convert(statistics)->Get().start_time, start_time, is_known); });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_statistics_get_duration(duckdb_v2_http_statistics_handle statistics, int64_t *duration,
+                                                       bool *is_known, duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(statistics);
+	DUCKDB_CHECK_ARG(duration);
+	DUCKDB_CHECK_ARG(is_known);
+	return WithErrorHandler(err, [&]() { ReadMetric(Convert(statistics)->Get().duration_us, duration, is_known); });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_statistics_get_time_to_first_byte(duckdb_v2_http_statistics_handle statistics,
+                                                                 double *seconds, bool *is_known,
+                                                                 duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(statistics);
+	DUCKDB_CHECK_ARG(seconds);
+	DUCKDB_CHECK_ARG(is_known);
+	return WithErrorHandler(
+	    err, [&]() { ReadMetric(Convert(statistics)->Get().time_to_first_byte_seconds, seconds, is_known); });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_statistics_get_received_bytes(duckdb_v2_http_statistics_handle statistics,
+                                                             uint64_t *received_bytes, bool *is_known,
+                                                             duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(statistics);
+	DUCKDB_CHECK_ARG(received_bytes);
+	DUCKDB_CHECK_ARG(is_known);
+	return WithErrorHandler(
+	    err, [&]() { ReadMetric(Convert(statistics)->Get().response_body_bytes, received_bytes, is_known); });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_statistics_set_received_bytes(duckdb_v2_http_statistics_handle statistics,
+                                                             uint64_t received_bytes,
+                                                             duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(statistics);
+	return WithErrorHandler(err, [&]() { Convert(statistics)->GetMutable().response_body_bytes = received_bytes; });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_statistics_set_time_to_first_byte(duckdb_v2_http_statistics_handle statistics,
+                                                                 double seconds, duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(statistics);
+	return WithErrorHandler(err, [&]() {
+		if (!std::isfinite(seconds) || seconds < 0) {
+			throw duckdb::InvalidInputException("The time to first byte must be finite and not negative");
+		}
+		Convert(statistics)->GetMutable().time_to_first_byte_seconds = seconds;
+	});
 }
 
 DUCKDB_V2_ERROR duckdb_v2_http_headers_set(duckdb_v2_http_headers_handle headers, const char *name, idx_t name_length,

@@ -145,6 +145,14 @@ handles:
       Both are borrowed and valid only until the callback returns.
     cleanup_with: http_response_destroy
 
+  http_statistics:
+    description: |
+      An opaque handle to the measurements of one attempt, obtained with `[[http_response_get_statistics]]`. Borrowed,
+      valid as long as the response handle. Mutable if the response is mutable, and const otherwise.
+
+      The response of a send has the measurements of its final attempt, not of all retries together. During a callback,
+      they can still be incomplete. Any measurement can be unknown, which is different from zero.
+
 #-----------------------------------------------------------------------------------------------------------------------
 # Functions
 #-----------------------------------------------------------------------------------------------------------------------

@@ -1,0 +1,167 @@
+module: http statistics
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Functions
+#-----------------------------------------------------------------------------------------------------------------------
+functions:
+  http_statistics_get_start_time:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-29"]
+    description: |
+      Reads when the attempt was sent, in microseconds since 1970-01-01 UTC.
+    role: getter
+    belongs_to: http_statistics
+    parameters:
+      statistics:
+        type: http_statistics
+        description: The borrowed statistics.
+      start_time:
+        type: i64
+        indirection: 1
+        kind: OUT
+        description: On success, receives the dispatch start time, or zero when unknown.
+      is_known:
+        type: bool
+        indirection: 1
+        kind: OUT
+        description: On success, receives whether the start time is known.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_statistics_get_duration:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-29"]
+    description: |
+      Reads how long the attempt took in microseconds. This includes callbacks, but not the wait for a connection or
+      between retries. Unknown while the attempt is in progress.
+    role: getter
+    belongs_to: http_statistics
+    parameters:
+      statistics:
+        type: http_statistics
+        description: The borrowed statistics.
+      duration:
+        type: i64
+        indirection: 1
+        kind: OUT
+        description: On success, receives the dispatch duration in microseconds, or zero when unknown.
+      is_known:
+        type: bool
+        indirection: 1
+        kind: OUT
+        description: On success, receives whether the duration is known.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_statistics_get_time_to_first_byte:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-29"]
+    description: |
+      Reads the time from the start of the transfer to the first response byte in seconds, as measured by the transport.
+      Some transports measure until the headers are complete.
+    role: getter
+    belongs_to: http_statistics
+    parameters:
+      statistics:
+        type: http_statistics
+        description: The borrowed statistics.
+      seconds:
+        type: f64
+        indirection: 1
+        kind: OUT
+        description: On success, receives the time to first byte in seconds, or zero when unknown.
+      is_known:
+        type: bool
+        indirection: 1
+        kind: OUT
+        description: On success, receives whether the time to first byte is known.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_statistics_get_received_bytes:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-29"]
+    description: |
+      Reads the number of response body bytes the transport received, including discarded ones. It can be larger than
+      the buffered body.
+    role: getter
+    belongs_to: http_statistics
+    parameters:
+      statistics:
+        type: http_statistics
+        description: The borrowed statistics.
+      received_bytes:
+        type: u64
+        indirection: 1
+        kind: OUT
+        description: On success, receives the observed response body byte count, or zero when unknown.
+      is_known:
+        type: bool
+        indirection: 1
+        kind: OUT
+        description: On success, receives whether the byte count is known.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_statistics_set_received_bytes:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Sets the number of response body bytes the transport received, including discarded ones. Without it, DuckDB uses
+      the number of delivered bytes.
+
+      Returns `ERROR_INPUT_INVALID` on const statistics.
+    role: setter
+    belongs_to: http_statistics
+    parameters:
+      statistics:
+        type: http_statistics
+        description: The borrowed mutable provider statistics.
+      received_bytes:
+        type: u64
+        description: The total received body bytes for this response.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_statistics_set_time_to_first_byte:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Sets the time from the start of the transfer to the first response byte. Do not call this if it was not measured.
+
+      Returns `ERROR_INPUT_INVALID` on const statistics.
+    role: setter
+    belongs_to: http_statistics
+    parameters:
+      statistics:
+        type: http_statistics
+        description: The borrowed mutable provider statistics.
+      seconds:
+        type: f64
+        description: The time in seconds, finite and not negative.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
