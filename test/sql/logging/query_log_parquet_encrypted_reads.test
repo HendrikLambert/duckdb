@@ -25,6 +25,21 @@ SELECT i FROM read_parquet([{'filename':'{TEST_DIR}/named_inputs.parquet','encry
 ----
 42
 
+query I
+CALL main.Parquet_Scan('{TEST_DIR}/named_inputs.parquet', encryption_config => {footer_key_value: '0123456789abcdef'});
+----
+42
+
+query I
+SELECT i FROM read_single_parquet_file(struct_pack(filename := '{TEST_DIR}/named_inputs.parquet', encryption_key := '0123456789abcdef'));
+----
+42
+
+query I
+SELECT count(*) FROM parquet_file_metadata({'filename':'{TEST_DIR}/named_inputs.parquet','encryption_key':'0123456789abcdef'}::VARIANT);
+----
+1
+
 statement ok
 CALL disable_logging();
 
@@ -36,4 +51,7 @@ SELECT message FROM duckdb_logs WHERE type = 'QueryLog' ORDER BY query_id;
 ----
 SELECT i FROM read_parquet('{TEST_DIR}/named_inputs.parquet', Encryption_Config = [REDACTED]);
 SELECT i FROM read_parquet([{'filename':'{TEST_DIR}/named_inputs.parquet','encryption_key':[REDACTED]}]);
+CALL main.Parquet_Scan('{TEST_DIR}/named_inputs.parquet', encryption_config => [REDACTED]);
+SELECT i FROM read_single_parquet_file(struct_pack(filename := '{TEST_DIR}/named_inputs.parquet', encryption_key := [REDACTED]));
+SELECT count(*) FROM parquet_file_metadata({'filename':'{TEST_DIR}/named_inputs.parquet','encryption_key':[REDACTED]}::VARIANT);
 CALL disable_logging();

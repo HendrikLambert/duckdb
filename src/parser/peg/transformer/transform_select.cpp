@@ -1,6 +1,5 @@
 #include "duckdb/common/enum_util.hpp"
 #include "duckdb/parser/expression/columnref_expression.hpp"
-#include "duckdb/parser/expression/comparison_expression.hpp"
 #include "duckdb/parser/expression/star_expression.hpp"
 #include "duckdb/parser/result_modifier.hpp"
 #include "duckdb/common/string_util.hpp"
@@ -345,21 +344,15 @@ PEGTransformerFactory::FinalizeNamedFunctionArgumentTrampoline(PEGTransformer &t
                                                                GeneratedTransformProcess &process) {
 	auto name = process.TakeResult<Identifier>(0);
 	auto expression = process.TakeResult<unique_ptr<ParsedExpression>>(1);
-	QueryRedaction::NamedValue(transformer.redaction, name,
-	                           process.parse_result.Cast<ListParseResult>().GetChild(2).GetLocation());
+	auto value_location = process.parse_result.Cast<ListParseResult>().GetChild(2).GetLocation();
 	expression->SetAlias(name);
-	return transformer.MakeResult<FunctionArgument>(FunctionArgument(std::move(name), std::move(expression)));
+	return transformer.MakeResult<FunctionArgument>(
+	    FunctionArgument(std::move(name), std::move(expression), value_location));
 }
 
 FunctionArgument PEGTransformerFactory::TransformPositionalFunctionArgument(PEGTransformer &transformer,
                                                                             unique_ptr<ParsedExpression> expression) {
-	FunctionArgument argument(std::move(expression));
-	// Table functions also accept an unqualified name = value as a named argument.
-	if (auto name = argument.GetUnqualifiedEqualityName()) {
-		auto &comparison = argument.GetExpression().Cast<ComparisonExpression>();
-		QueryRedaction::NamedValue(transformer.redaction, *name, comparison.right_location);
-	}
-	return argument;
+	return FunctionArgument(std::move(expression));
 }
 
 MacroParameter PEGTransformerFactory::TransformNamedParameter(PEGTransformer &transformer,
@@ -707,6 +700,7 @@ unique_ptr<TableRef> PEGTransformerFactory::TransformNearestValuesRef(PEGTransfo
 unique_ptr<TableRef> PEGTransformerFactory::TransformNearestTableFunction(
     PEGTransformer &transformer, const optional<bool> &lateral, const QualifiedName &qualified_table_function,
     vector<FunctionArgument> table_function_arguments, const optional<bool> &with_ordinality) {
+	QueryRedaction::TableFunction(transformer.redaction, qualified_table_function, table_function_arguments);
 	auto result = make_uniq<TableFunctionRef>();
 	result->with_ordinality =
 	    with_ordinality.value_or(false) ? OrdinalityType::WITH_ORDINALITY : OrdinalityType::WITHOUT_ORDINALITY;
@@ -811,6 +805,7 @@ unique_ptr<TableRef> PEGTransformerFactory::TransformTableFunctionLateralOpt(
 	if (lateral.value_or(false) && sample_clause) {
 		throw ParserException("TABLESAMPLE cannot be applied to a LATERAL table function");
 	}
+	QueryRedaction::TableFunction(transformer.redaction, qualified_table_function, table_function_arguments);
 	auto result = make_uniq<TableFunctionRef>();
 
 	result->with_ordinality =
@@ -830,6 +825,7 @@ unique_ptr<TableRef> PEGTransformerFactory::TransformTableFunctionAliasColon(
     PEGTransformer &transformer, const Identifier &table_alias_colon, const QualifiedName &qualified_table_function,
     vector<FunctionArgument> table_function_arguments, const optional<bool> &with_ordinality,
     optional<unique_ptr<SampleOptions>> sample_clause) {
+	QueryRedaction::TableFunction(transformer.redaction, qualified_table_function, table_function_arguments);
 	auto result = make_uniq<TableFunctionRef>();
 	result->with_ordinality =
 	    with_ordinality.value_or(false) ? OrdinalityType::WITH_ORDINALITY : OrdinalityType::WITHOUT_ORDINALITY;

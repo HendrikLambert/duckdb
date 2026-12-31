@@ -26,12 +26,16 @@ public:
 	FunctionArgument(unique_ptr<ParsedExpression> expression_p) : expression(std::move(expression_p)) {
 	}
 
-	FunctionArgument(Identifier name_p, unique_ptr<ParsedExpression> expression_p)
-	    : name(std::move(name_p)), expression(std::move(expression_p)) {
+	FunctionArgument(Identifier name_p, unique_ptr<ParsedExpression> expression_p, QueryLocation value_location_p = {})
+	    : name(std::move(name_p)), expression(std::move(expression_p)), value_location(value_location_p) {
 	}
 
 	const Identifier &GetName() const {
 		return name;
+	}
+
+	QueryLocation GetValueLocation() const {
+		return value_location;
 	}
 
 	bool HasName() const {
@@ -49,7 +53,7 @@ public:
 	optional_ptr<const Identifier> GetUnqualifiedEqualityName() const;
 
 	FunctionArgument Copy() const {
-		return FunctionArgument(name, expression ? expression->Copy() : nullptr);
+		return FunctionArgument(name, expression ? expression->Copy() : nullptr, value_location);
 	}
 
 	bool Equals(const FunctionArgument &other) const {
@@ -77,6 +81,8 @@ public:
 private:
 	Identifier name;
 	unique_ptr<ParsedExpression> expression;
+	//! Full written operand of an explicitly named argument or struct field
+	QueryLocation value_location;
 };
 
 //! Represents a function call

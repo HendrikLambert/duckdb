@@ -1,5 +1,5 @@
 # name: test/sql/logging/query_log_named_encryption_values.test
-# description: QueryLog masks named encryption values in SQL structs and function arguments
+# description: QueryLog preserves ordinary struct fields and scalar arguments named like encryption options
 # group: [logging]
 
 require noforcestorage
@@ -28,7 +28,7 @@ CALL disable_logging();
 query T
 SELECT message FROM duckdb_logs WHERE type = 'QueryLog' ORDER BY query_id;
 ----
-SELECT s.* FROM (SELECT {'Encryption_Key': [REDACTED], encryption_CONFIG: [REDACTED], config: 'dummy'} AS s);
-SELECT s.* FROM (SELECT struct_pack("ENCRYPTION_KEY" := [REDACTED], Encryption_Config => [REDACTED], other := 'test') AS s);
-SELECT bool_and((encryption_key = [REDACTED])), bool_and(t.encryption_key = 'dummy') FROM (VALUES ('dummy')) t(encryption_key);
+SELECT s.* FROM (SELECT {'Encryption_Key': ('du' || 'mmy')::VARCHAR, encryption_CONFIG: {a: 7}, config: 'dummy'} AS s);
+SELECT s.* FROM (SELECT struct_pack("ENCRYPTION_KEY" := CAST('test' AS VARCHAR), Encryption_Config => ('a' || 'b'), other := 'test') AS s);
+SELECT bool_and((encryption_key = ('d' || 'ummy')::VARCHAR)), bool_and(t.encryption_key = 'dummy') FROM (VALUES ('dummy')) t(encryption_key);
 CALL disable_logging();

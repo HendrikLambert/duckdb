@@ -12,9 +12,9 @@
 
 namespace duckdb {
 
+class FunctionArgument;
 struct GenericCopyOption;
-class Identifier;
-struct QueryLocation;
+struct QualifiedName;
 struct StatementRedaction;
 
 //! Collects the source ranges of sensitive query operands, without changing their values.
@@ -22,7 +22,8 @@ struct QueryRedaction {
 	static void AttachOptions(StatementRedaction &redaction, const vector<GenericCopyOption> &options);
 	static void CopyOptions(StatementRedaction &redaction, const vector<GenericCopyOption> &options);
 	static void SecretOptions(StatementRedaction &redaction, const vector<GenericCopyOption> &options);
-	static void NamedValue(StatementRedaction &redaction, const Identifier &name, QueryLocation value_location);
+	static void TableFunction(StatementRedaction &redaction, const QualifiedName &callee,
+	                          const vector<FunctionArgument> &arguments);
 };
 
 } // namespace duckdb
