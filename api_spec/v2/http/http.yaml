@@ -1,0 +1,13 @@
+module: http
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Handles
+#-----------------------------------------------------------------------------------------------------------------------
+handles:
+  http_headers:
+    description: |
+      A borrowed opaque handle to HTTP headers. A handle supplied during provider initialization or authentication is
+      valid until that callback returns. A handle borrowed from a request or response is valid for as long as that
+      handle. The caller does not destroy it.
+
+      Header field names are case-insensitive. Each occurrence is a separate field line with its own value.
