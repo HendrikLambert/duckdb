@@ -227,3 +227,119 @@ functions:
         indirection: 1
         description: The response to destroy.
     return_type: ERROR
+
+  #---------------------------------------------------------------------------------------------------------------------
+  # Response metadata and delivery
+  #---------------------------------------------------------------------------------------------------------------------
+  http_response_set_status:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Sets the HTTP status code.
+
+      Returns `ERROR_INPUT_INVALID` on a const response or after `[[http_response_headers_ready]]`.
+    role: setter
+    belongs_to: http_response
+    parameters:
+      response:
+        type: http_response
+        description: The response of a provider.
+      status:
+        type: u32
+        description: The HTTP status code.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_response_set_request_error:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Reports that the transfer failed. This is possible at any time during the send, also when part of the response was
+      already delivered. A transfer that only ended because DuckDB asked to stop did not fail.
+
+      Returns `ERROR_INPUT_INVALID` on a const response.
+    parameters:
+      response:
+        type: http_response
+        description: The response of a provider.
+      type:
+        type: HTTP_REQUEST_ERROR_TYPE
+        description: The kind of error. Cannot be `HTTP_REQUEST_ERROR_TYPE_NONE`.
+      message:
+        type: char
+        indirection: 1
+        const: true
+        kind: IN
+        description: The error message. Copied. Can be NULL if it is empty.
+      message_length:
+        type: idx
+        description: The length of `message` in bytes.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_response_headers_ready:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Publishes the status and headers. Call it once, before delivering the body and also if there is no body. Skip
+      informational responses, responses of a proxy and redirects that are followed.
+
+      Returns `ERROR_INPUT_INVALID` on a const response, without a status or when called again. After any error, the
+      transfer must stop.
+    parameters:
+      response:
+        type: http_response
+        description: The response of a provider.
+      continue_receiving:
+        type: bool
+        indirection: 1
+        kind: OUT
+        description: Receives whether to continue. If false, stop the transfer and deliver nothing more.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_response_write:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Delivers the next bytes of the body. DuckDB streams, buffers or discards them, depending on what the caller asked
+      for.
+
+      Returns `ERROR_INPUT_INVALID` on a const response or before `[[http_response_headers_ready]]`. After any error,
+      the transfer must stop.
+    parameters:
+      response:
+        type: http_response
+        description: The response of a provider.
+      data:
+        type: void
+        indirection: 1
+        const: true
+        kind: IN
+        description: The bytes to deliver. Can be NULL if `size` is zero.
+      size:
+        type: idx
+        description: The number of bytes.
+      continue_receiving:
+        type: bool
+        indirection: 1
+        kind: OUT
+        description: Receives whether to continue. If false, stop the transfer and deliver nothing more.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR

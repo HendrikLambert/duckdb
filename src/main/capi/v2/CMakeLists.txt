@@ -48,7 +48,7 @@ set_source_files_properties(${CAPI_V2_CATALOG} PROPERTIES UNITY_GROUP catalog)
 
 set(CAPI_V2_IO
     capi_v2_crypto.cpp capi_v2_data_source.cpp capi_v2_file_system.cpp
-    capi_v2_operator.cpp capi_v2_virtual_file_system.cpp)
+    capi_v2_http.cpp capi_v2_operator.cpp capi_v2_virtual_file_system.cpp)
 set_source_files_properties(${CAPI_V2_IO} PROPERTIES UNITY_GROUP io)
 
 set(CAPI_V2_FUNCTION_METADATA

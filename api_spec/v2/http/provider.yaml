@@ -1,0 +1,540 @@
+module: http provider
+
+# The HTTP provider is the transport. It never sees a secret, the provider in auth.yaml handles credentials.
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Enums
+#-----------------------------------------------------------------------------------------------------------------------
+enums:
+  HTTP_TRANSPORT_REUSE_POLICY:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-29"]
+    description: |
+      How DuckDB creates and reuses the clients of a provider. It limits their number, except for
+      `HTTP_TRANSPORT_REUSE_POLICY_CLIENT_FREE`.
+    values:
+      HTTP_TRANSPORT_REUSE_POLICY_CLIENT_FREE:
+        value: 0
+        description: The provider has no clients. Any number of sends can run concurrently.
+      HTTP_TRANSPORT_REUSE_POLICY_EPHEMERAL:
+        value: 1
+        description: Clients are not reused by other requests. The default.
+      HTTP_TRANSPORT_REUSE_POLICY_SESSION_LOCAL:
+        value: 2
+        description: Clients can be reused within a session.
+      HTTP_TRANSPORT_REUSE_POLICY_SHARED:
+        value: 3
+        description: Clients can be reused by all sessions of the instance that use this provider.
+
+  HTTP_CERTIFICATE_VERIFICATION:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-30"]
+    description: How the session configures server certificate verification for TLS transfers.
+    values:
+      HTTP_CERTIFICATE_VERIFICATION_DEFAULT:
+        value: 0
+        description: Not configured by the session or a secret. The provider decides, using its own settings.
+      HTTP_CERTIFICATE_VERIFICATION_ENABLED:
+        value: 1
+        description: Verify the server certificate.
+      HTTP_CERTIFICATE_VERIFICATION_DISABLED:
+        value: 2
+        description: Do not verify the server certificate.
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Handles
+#-----------------------------------------------------------------------------------------------------------------------
+handles:
+  http_provider:
+    description: |
+      An opaque handle to the definition of an HTTP provider, the transport that sends requests. DuckDB takes care of
+      retries, authentication, access checks and the reuse of clients.
+
+      Configure it, then make it the transport with `[[http_provider_register]]`. This copies the definition, so it can
+      be changed or destroyed afterwards without affecting the registered provider.
+
+      Callbacks can run concurrently, but a client is only used by one send at a time, possibly on different threads.
+      Arguments are only valid until the callback returns, unless stated otherwise.
+    cleanup_with: http_provider_destroy
+
+  http_transport_options:
+    description: |
+      An opaque handle to the options of a session that DuckDB passes to the transport, such as the proxy and timeout.
+      Settings and secrets are already applied. Borrowed, read-only and valid only during the callback that receives it.
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Callbacks
+#-----------------------------------------------------------------------------------------------------------------------
+callbacks:
+  http_provider_initialize_callback:
+    description: |
+      Reads the provider's own settings for a new session. Runs once, when the session is created. Reporting an error
+      fails the creation.
+
+      The proxy, certificate verification and timeout are not needed here, the other callbacks receive them through
+      `[[http_transport_options]]`.
+
+      Use `headers` for defaults such as `User-Agent`. Headers from DuckDB's settings and secrets take precedence.
+    parameters:
+      user_data:
+        type: void
+        indirection: 1
+        description: The provider's registered user data, or NULL.
+      config:
+        type: config
+        description: The configuration of the connection that creates the session, or of the instance if there is none.
+          Read-only.
+      file_system:
+        type: file_system
+        description: The file system of the same connection or instance.
+      headers:
+        type: http_headers
+        description: The default headers of the session. Starts empty.
+      settings:
+        type: opaque
+        indirection: 1
+        kind: OUT
+        description: Receives the provider's settings, which are passed to every send of the session. Starts with all
+          fields zero, which is allowed. DuckDB takes ownership, even if the callback reports an error.
+      reuse_key:
+        type: char
+        indirection: 2
+        const: true
+        kind: OUT_BORROW
+        description: Receives a key for settings that affect connections, such as a CA file. A client is only reused by
+          sessions with the same key. Starts as NULL, which means that there are none. DuckDB copies it after the
+          callback returns, so it must still be valid then, for example as part of `settings`.
+      reuse_key_length:
+        type: idx
+        indirection: 1
+        kind: OUT
+        description: Receives the length of `reuse_key` in bytes. Starts as zero.
+      err:
+        type: error_info
+        indirection: 1
+        description: A live error slot. Set its code and optional text to fail initialization. Do not destroy it.
+    return_type: void
+
+  http_provider_create_client_callback:
+    description: |
+      Creates a client for an origin, which is a scheme, host and port. Reporting an error fails the request without a
+      retry. Not called for `HTTP_TRANSPORT_REUSE_POLICY_CLIENT_FREE`.
+
+      The client can be reused by sessions with the same proxy, certificate verification and reuse key. Other options
+      and settings can differ, so apply those in `[[http_provider_send_callback]]`.
+    parameters:
+      user_data:
+        type: void
+        indirection: 1
+        description: The provider's registered user data, or NULL.
+      origin:
+        type: char
+        indirection: 1
+        const: true
+        kind: IN
+        description: The origin. Not guaranteed to be null-terminated.
+      origin_length:
+        type: idx
+        description: The length of `origin` in bytes.
+      options:
+        type: http_transport_options
+        description: The transport options of the session that creates the client.
+      client:
+        type: opaque
+        indirection: 1
+        kind: OUT
+        description: Receives the client, which is passed to its sends. Starts with all fields zero, which is allowed.
+          DuckDB takes ownership, even if the callback reports an error.
+      err:
+        type: error_info
+        indirection: 1
+        description: A live error slot. Set its code and optional text to fail client creation. Do not destroy it.
+    return_type: void
+
+  http_provider_send_callback:
+    description: |
+      Performs one attempt. DuckDB has already authenticated the request, and decides about retries.
+
+      Send the headers of the request unchanged, since a signature may cover them. Only add missing `Host`,
+      `User-Agent`, `Content-Type` and body-framing headers. Do not keep credentials in the client.
+
+      If `[[http_request_get_follow_redirects]]` allows it, follow the whole chain of redirects. Drop `Authorization`,
+      `Proxy-Authorization` and `Cookie` for the rest of the chain once it leaves the origin. If it does not, never
+      contact the target of a redirect.
+
+      Set the status and headers, publish them with `[[http_response_headers_ready]]` and deliver the body with
+      `[[http_response_write]]`. Stop the transfer when either of them says so or fails.
+
+      Report a failed transfer, such as a timeout, with `[[http_response_set_request_error]]`, so that DuckDB can retry
+      it. An error in `err` fails the request without a retry. An HTTP error status is a normal response.
+    parameters:
+      user_data:
+        type: void
+        indirection: 1
+        description: The provider's registered user data, or NULL.
+      client:
+        type: void
+        indirection: 1
+        description: The client from `[[http_provider_create_client_callback]]`, or NULL.
+      settings:
+        type: void
+        indirection: 1
+        const: true
+        description: The settings from `[[http_provider_initialize_callback]]`, or NULL. Shared by concurrent sends.
+      options:
+        type: http_transport_options
+        description: The transport options of the request's session.
+      request:
+        type: http_request
+        description: The request to send. Read-only.
+      response:
+        type: http_response
+        description: The response to fill in. Starts empty, with status zero.
+      err:
+        type: error_info
+        indirection: 1
+        description: A live error slot. Set its code and optional text to report a terminal failure. Do not destroy it.
+    return_type: void
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Functions
+#-----------------------------------------------------------------------------------------------------------------------
+functions:
+  http_provider_create:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: Creates an empty provider definition for the factory's instance.
+    role: constructor
+    belongs_to: http_provider
+    parameters:
+      factory:
+        type: factory
+        description: The factory to create the provider through.
+      provider:
+        type: http_provider
+        indirection: 1
+        kind: OUT
+        description: On success, receives the owned provider definition. Destroy it with `[[http_provider_destroy]]`.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_provider_set_name:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: Sets the name of the provider, which is used in error messages.
+    parameters:
+      provider:
+        type: http_provider
+        description: The provider definition.
+      name:
+        type: char
+        indirection: 1
+        const: true
+        kind: IN
+        description: The name. Copied.
+      name_length:
+        type: idx
+        description: The length of `name` in bytes.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_provider_get_reuse_policy:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-29"]
+    description: Reads the reuse policy of the provider.
+    role: getter
+    belongs_to: http_provider
+    parameters:
+      provider:
+        type: http_provider
+        description: The provider definition.
+      policy:
+        type: HTTP_TRANSPORT_REUSE_POLICY
+        indirection: 1
+        kind: OUT
+        description: Receives the configured policy. Left unchanged on failure.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_provider_set_reuse_policy:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-29"]
+    description: Sets the reuse policy of the provider. The default is `HTTP_TRANSPORT_REUSE_POLICY_EPHEMERAL`.
+    role: setter
+    belongs_to: http_provider
+    parameters:
+      provider:
+        type: http_provider
+        description: The provider definition.
+      policy:
+        type: HTTP_TRANSPORT_REUSE_POLICY
+        description: The policy to use for this registered provider.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_provider_set_user_data:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Sets the user data passed to the callbacks. It is destroyed when nothing uses it anymore, including sessions and
+      clients that outlive the definition.
+    parameters:
+      provider:
+        type: http_provider
+        description: The provider definition.
+      data:
+        type: opaque
+        indirection: 1
+        description: The user data and its optional destructor. Owned by the provider on success.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_provider_set_initialize_callback:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: Sets the optional callback that reads the provider's own settings, or clears it when passing NULL.
+    parameters:
+      provider:
+        type: http_provider
+        description: The provider definition.
+      callback:
+        type: http_provider_initialize_callback
+        description: The callback, or NULL to clear it.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_provider_set_create_client_callback:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Sets the optional callback that creates clients, or clears it when passing NULL. Without it, sends receive NULL as
+      their client.
+    parameters:
+      provider:
+        type: http_provider
+        description: The provider definition.
+      callback:
+        type: http_provider_create_client_callback
+        description: The callback, or NULL to clear it.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_provider_set_send_callback:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: Sets the required callback that sends requests.
+    parameters:
+      provider:
+        type: http_provider
+        description: The provider definition.
+      callback:
+        type: http_provider_send_callback
+        description: The callback.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_provider_register:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Makes the provider the transport for new sessions of the instance, replacing the previous one. Existing sessions
+      keep theirs. Requires a name and a send callback.
+    role: method
+    belongs_to: http_provider
+    parameters:
+      provider:
+        type: http_provider
+        description: The provider definition to register.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_provider_destroy:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-24"]
+    description: |
+      Destroys the definition and sets the handle to NULL. The registered provider keeps working. Passing a null pointer
+      or null handle is a no-op.
+    role: destructor
+    belongs_to: http_provider
+    parameters:
+      provider:
+        type: http_provider
+        indirection: 1
+        description: The definition to destroy.
+    return_type: ERROR
+
+  http_transport_options_get_proxy:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-30"]
+    description: Reads the proxy. Without one, `host` is NULL and `port` is zero.
+    role: getter
+    belongs_to: http_transport_options
+    parameters:
+      options:
+        type: http_transport_options
+        description: The borrowed transport options.
+      host:
+        type: char
+        indirection: 2
+        const: true
+        kind: OUT_BORROW
+        description: Receives the proxy host. Not guaranteed to be null-terminated.
+      host_length:
+        type: idx
+        indirection: 1
+        kind: OUT
+        description: Receives the length of `host` in bytes.
+      port:
+        type: idx
+        indirection: 1
+        kind: OUT
+        description: Receives the proxy port.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_transport_options_get_proxy_credentials:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-30"]
+    description: Reads the credentials for the proxy. Missing values are NULL.
+    role: getter
+    belongs_to: http_transport_options
+    parameters:
+      options:
+        type: http_transport_options
+        description: The borrowed transport options.
+      username:
+        type: char
+        indirection: 2
+        const: true
+        kind: OUT_BORROW
+        description: Receives the username. Not guaranteed to be null-terminated.
+      username_length:
+        type: idx
+        indirection: 1
+        kind: OUT
+        description: Receives the length of `username` in bytes.
+      password:
+        type: char
+        indirection: 2
+        const: true
+        kind: OUT_BORROW
+        description: Receives the password. Not guaranteed to be null-terminated.
+      password_length:
+        type: idx
+        indirection: 1
+        kind: OUT
+        description: Receives the length of `password` in bytes.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_transport_options_get_certificate_verification:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-30"]
+    description: |
+      Reads whether to verify the certificate of the server. If the session requires it, this is always
+      `HTTP_CERTIFICATE_VERIFICATION_ENABLED`.
+    role: getter
+    belongs_to: http_transport_options
+    parameters:
+      options:
+        type: http_transport_options
+        description: The borrowed transport options.
+      verification:
+        type: HTTP_CERTIFICATE_VERIFICATION
+        indirection: 1
+        kind: OUT
+        description: Receives the configured verification.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_transport_options_get_timeout:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-30"]
+    description: Reads the request timeout in microseconds.
+    role: getter
+    belongs_to: http_transport_options
+    parameters:
+      options:
+        type: http_transport_options
+        description: The borrowed transport options.
+      timeout:
+        type: u64
+        indirection: 1
+        kind: OUT
+        description: Receives the timeout.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_transport_options_get_keep_alive:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-30"]
+    description: Reads whether connections may be kept open between requests.
+    role: getter
+    belongs_to: http_transport_options
+    parameters:
+      options:
+        type: http_transport_options
+        description: The borrowed transport options.
+      keep_alive:
+        type: bool
+        indirection: 1
+        kind: OUT
+        description: Receives whether keep-alive is enabled.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
