@@ -590,6 +590,8 @@ public:
 	DUCKDB_API shared_ptr<HTTPRetryQuota> GetRetryQuota(const string &proto_host_port);
 	//! Whether a received status is worth retrying: 408, 418, 429 and the server errors that can clear up.
 	DUCKDB_API static bool IsRetryableStatus(HTTPStatusCode status);
+	//! Pick the kind of retry for a response, without checking whether it can be retried.
+	DUCKDB_API static HTTPRetryDecision ClassifyRetry(const HTTPResponse &response, bool throttled = false);
 	//! Hosts remembered for retry quotas; past this the host unused for longest makes room.
 	static constexpr idx_t MAX_RETRY_QUOTAS = 1024;
 

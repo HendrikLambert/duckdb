@@ -554,19 +554,23 @@ void HTTPUtil::DecomposeURL(const string &input, string &path_out, string &proto
 	}
 }
 
-static HTTPRetryDecision GetRetryDecision(const BaseRequest &request, const HTTPResponse &response) {
-	if (!HTTPUtil::IsIdempotent(request.type) || !response.ShouldRetry()) {
-		return HTTPRetryDecision::Finish();
-	}
+HTTPRetryDecision HTTPUtil::ClassifyRetry(const HTTPResponse &response, bool throttled) {
 	if (response.HasRequestError()) {
 		return HTTPRetryDecision::Transient();
 	}
-	if (response.status == HTTPStatusCode::TooManyRequests_429 ||
+	if (throttled || response.status == HTTPStatusCode::TooManyRequests_429 ||
 	    response.status == HTTPStatusCode::ServiceUnavailable_503) {
 		return HTTPRetryDecision::Throttled(response.HasHeader("Retry-After") ? response.GetHeaderValue("Retry-After")
 		                                                                      : string());
 	}
 	return HTTPRetryDecision::Retry();
+}
+
+static HTTPRetryDecision GetRetryDecision(const BaseRequest &request, const HTTPResponse &response) {
+	if (!HTTPUtil::IsIdempotent(request.type) || !response.ShouldRetry()) {
+		return HTTPRetryDecision::Finish();
+	}
+	return HTTPUtil::ClassifyRetry(response);
 }
 
 static string GetRetryNote(const BaseRequest &request, HTTPRetryStopReason stop_reason, bool retried) {

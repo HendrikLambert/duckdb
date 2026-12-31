@@ -251,6 +251,19 @@ bool HTTPRetryBudget::TryParseRetryAfterMs(const string &retry_after, uint64_t &
 	return true;
 }
 
+HTTPRetryStopReason HTTPRetryBudget::Prepare(const HTTPRetryDecision &decision) {
+	switch (decision.type) {
+	case HTTPRetryDecision::Type::CORRECTION:
+		return AdmitCorrection() ? HTTPRetryStopReason::NONE : HTTPRetryStopReason::CORRECTION_LIMIT;
+	case HTTPRetryDecision::Type::RETRY:
+	case HTTPRetryDecision::Type::TRANSIENT:
+	case HTTPRetryDecision::Type::THROTTLED:
+		return ConsumeAndWait(decision);
+	default:
+		throw InternalException("HTTP retry budget: Prepare requires a retry or correction decision");
+	}
+}
+
 HTTPRetryStopReason HTTPRetryBudget::Run(const std::function<HTTPRetryDecision()> &attempt) {
 	return Run(attempt, {});
 }
@@ -295,17 +308,12 @@ HTTPRetryStopReason HTTPRetryBudget::Run(const std::function<HTTPRetryDecision()
 				Settle(status_outcome == RecordedOutcome::SUCCESS);
 			}
 			return HTTPRetryStopReason::NONE;
-		case HTTPRetryDecision::Type::CORRECTION:
-			if (!AdmitCorrection()) {
-				return HTTPRetryStopReason::CORRECTION_LIMIT;
-			}
-			continue;
 		default: {
-			const auto stop_reason = ConsumeAndWait(decision);
+			const auto stop_reason = Prepare(decision);
 			if (stop_reason != HTTPRetryStopReason::NONE) {
 				return stop_reason;
 			}
-			if (before_retry) {
+			if (decision.type != HTTPRetryDecision::Type::CORRECTION && before_retry) {
 				before_retry();
 			}
 		}

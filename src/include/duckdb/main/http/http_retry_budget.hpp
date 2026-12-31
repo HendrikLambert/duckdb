@@ -156,6 +156,9 @@ public:
 	//! Nested runs share admission limits, not stop reasons. Callbacks must establish replay safety.
 	//! Exceptions propagate without further retries.
 	DUCKDB_API HTTPRetryStopReason Run(const std::function<HTTPRetryDecision()> &attempt);
+	//! Admit a retry or correction outside of Run, and wait before a retry. Return NONE or why it was refused.
+	//! Counts toward the limits even if nothing is sent. Use COORDINATOR ownership, STATUS settles after every send.
+	DUCKDB_API HTTPRetryStopReason Prepare(const HTTPRetryDecision &decision);
 	//! Retries admitted for HTTP 429 or 503 responses.
 	DUCKDB_API uint64_t ThrottledRetries() const;
 	//! Retries admitted across all participating requests.

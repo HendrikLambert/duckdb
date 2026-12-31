@@ -432,6 +432,37 @@ TEST_CASE("HTTP retry budget numbers every send of the operation", "[http]") {
 	REQUIRE(budget.Corrections() == 3);
 }
 
+TEST_CASE("HTTP retry preparation shares the budget with Run", "[http]") {
+	HTTPUtil http_util;
+	HTTPParams params(http_util);
+	params.retries = 1;
+	params.retry_wait_ms = 0;
+	HTTPRetryBudget budget(params, HTTPRetryOutcomeOwner::COORDINATOR);
+	auto quota = make_shared_ptr<HTTPRetryQuota>();
+	budget.BindQuota(quota);
+	REQUIRE(budget.Prepare(HTTPRetryDecision::Retry()) == HTTPRetryStopReason::NONE);
+	CHECK(budget.RetriesUsed() == 1);
+	CHECK(quota->Available() == HTTPRetryQuota::INITIAL_CAPACITY - HTTPRetryQuota::RETRY_COST);
+	budget.ReportSuccess();
+	CHECK(quota->Available() == HTTPRetryQuota::INITIAL_CAPACITY);
+	CHECK(budget.Run([]() { return HTTPRetryDecision::Retry(); }) == HTTPRetryStopReason::RETRY_LIMIT);
+}
+
+TEST_CASE("HTTP correction preparation shares the correction limit with Run", "[http]") {
+	HTTPUtil http_util;
+	HTTPParams params(http_util);
+	params.retries = 0;
+	HTTPRetryBudget budget(params);
+	REQUIRE(budget.Prepare(HTTPRetryDecision::Correction()) == HTTPRetryStopReason::NONE);
+	idx_t calls = 0;
+	REQUIRE(budget.Run([&]() {
+		calls++;
+		return HTTPRetryDecision::Correction();
+	}) == HTTPRetryStopReason::CORRECTION_LIMIT);
+	CHECK(calls == HTTPRetryBudget::MAX_CORRECTIONS);
+	CHECK(budget.RetriesUsed() == 0);
+}
+
 namespace {
 
 //! Error documents inspected by the operation coordinator.
