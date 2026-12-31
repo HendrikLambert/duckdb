@@ -6,6 +6,7 @@
 #include "duckdb/main/secret/secret.hpp"
 
 #include <iterator>
+#include <utility>
 
 namespace duckdb::capiv2 {
 
@@ -34,6 +35,15 @@ private:
 	optional_ptr<HTTPHeaders> mutable_headers;
 };
 
+struct CV2HTTPSession {
+	explicit CV2HTTPSession(HTTPTransportManager::Session session_p)
+	    : session(make_shared_ptr<HTTPTransportManager::Session>(std::move(session_p))) {
+	}
+
+	// Shared with the requests created from it.
+	shared_ptr<HTTPTransportManager::Session> session;
+};
+
 struct CV2HTTPSessionOptions {
 	bool HasSecretChoice() const {
 		return !secret_name.empty() || auth_provider || http_secret;
@@ -48,6 +58,251 @@ struct CV2HTTPSessionOptions {
 	bool require_server_certificate_verification = false;
 };
 
+static shared_ptr<BaseRequest> CreateNativeRequest(DUCKDB_V2_HTTP_METHOD method, const string &url,
+                                                   HTTPParams &params) {
+	const HTTPHeaders headers;
+	switch (method) {
+	case DUCKDB_V2_HTTP_METHOD_GET:
+		return make_shared_ptr<GetRequestInfo>(url, headers, params);
+	case DUCKDB_V2_HTTP_METHOD_PUT:
+		return make_shared_ptr<PutRequestInfo>(url, headers, params, nullptr, 0, "");
+	case DUCKDB_V2_HTTP_METHOD_HEAD:
+		return make_shared_ptr<HeadRequestInfo>(url, headers, params);
+	case DUCKDB_V2_HTTP_METHOD_DELETE:
+		return make_shared_ptr<DeleteRequestInfo>(url, headers, params);
+	case DUCKDB_V2_HTTP_METHOD_POST:
+		return make_shared_ptr<PostRequestInfo>(url, headers, params, nullptr, 0);
+	case DUCKDB_V2_HTTP_METHOD_OPTIONS:
+		return make_shared_ptr<OptionsRequestInfo>(url, headers, params);
+	case DUCKDB_V2_HTTP_METHOD_PATCH:
+		return make_shared_ptr<PatchRequestInfo>(url, headers, params, nullptr, 0, "");
+	default:
+		throw InvalidInputException("Invalid HTTP request method");
+	}
+}
+
+// Calls the function with the concrete request, returns false if the method takes no body.
+template <class REQUEST, class FUNC>
+static bool VisitBodyRequest(REQUEST &request, FUNC &&func) {
+	switch (request.type) {
+	case RequestType::PUT_REQUEST:
+		func(request.template Cast<PutRequestInfo>());
+		return true;
+	case RequestType::POST_REQUEST:
+		func(request.template Cast<PostRequestInfo>());
+		return true;
+	case RequestType::PATCH_REQUEST:
+		func(request.template Cast<PatchRequestInfo>());
+		return true;
+	default:
+		return false;
+	}
+}
+
+struct CV2HTTPRequestData {
+	CV2HTTPRequestData(shared_ptr<HTTPTransportManager::Session> session_p, DUCKDB_V2_HTTP_METHOD method,
+	                   const string &url)
+	    : session(std::move(session_p)), request(CreateNativeRequest(method, url, session->Parameters())),
+	      headers(request->headers) {
+		request->error_policy = HTTPErrorPolicy::RETURN_ERRORS;
+	}
+
+	shared_ptr<HTTPTransportManager::Session> session;
+	// Destroys the concrete type, BaseRequest has no virtual destructor.
+	shared_ptr<BaseRequest> request;
+	// The caller's headers. Sends use a copy, since authentication adds credentials to it.
+	HTTPHeaders headers;
+	// Set by a failing callback of the current send.
+	DUCKDB_V2_ERROR callback_error = DUCKDB_V2_ERROR_NONE;
+	// Reentrant access only, callers must synchronize use across threads.
+	bool is_sending = false;
+};
+
+class CV2HTTPRequest {
+public:
+	explicit CV2HTTPRequest(unique_ptr<CV2HTTPRequestData> owned_p)
+	    : owned(std::move(owned_p)), request(*owned->request), headers(owned->headers) {
+	}
+
+	explicit CV2HTTPRequest(const BaseRequest &request) : request(request), headers(request.headers) {
+	}
+
+public:
+	const BaseRequest &Get() const {
+		return request;
+	}
+
+	CV2HTTPRequestData &GetMutable() {
+		if (!owned) {
+			throw InvalidInputException("Cannot modify or send a borrowed HTTP request");
+		}
+		if (owned->is_sending) {
+			throw InvalidInputException("HTTP request is being sent");
+		}
+		return *owned;
+	}
+
+	CV2HTTPHeaders &GetHeaders() {
+		return headers;
+	}
+
+	bool CanDestroy() const {
+		return owned && !owned->is_sending;
+	}
+
+private:
+	// Not set for a request borrowed by a provider.
+	unique_ptr<CV2HTTPRequestData> owned;
+	const BaseRequest &request;
+	CV2HTTPHeaders headers;
+};
+
+class CV2HTTPRequestSendGuard {
+public:
+	explicit CV2HTTPRequestSendGuard(CV2HTTPRequestData &request) : request(request) {
+		request.is_sending = true;
+	}
+
+	~CV2HTTPRequestSendGuard() noexcept {
+		request.is_sending = false;
+	}
+
+	CV2HTTPRequestSendGuard(const CV2HTTPRequestSendGuard &) = delete;
+	CV2HTTPRequestSendGuard &operator=(const CV2HTTPRequestSendGuard &) = delete;
+
+private:
+	CV2HTTPRequestData &request;
+};
+
+class CV2HTTPResponse {
+public:
+	explicit CV2HTTPResponse(unique_ptr<const HTTPResponse> owned_p)
+	    : owned(std::move(owned_p)), response(*owned), headers(response.headers) {
+	}
+
+	explicit CV2HTTPResponse(const HTTPResponse &response) : response(response), headers(response.headers) {
+	}
+
+public:
+	const HTTPResponse &Get() const {
+		return response;
+	}
+
+	CV2HTTPHeaders &GetHeaders() {
+		return headers;
+	}
+
+	bool IsOwned() const {
+		return owned != nullptr;
+	}
+
+private:
+	// Not set for a response borrowed by a callback.
+	unique_ptr<const HTTPResponse> owned;
+	const HTTPResponse &response;
+	CV2HTTPHeaders headers;
+};
+
+static auto Convert(duckdb_v2_http_response_handle response) -> CV2HTTPResponse * {
+	return reinterpret_cast<CV2HTTPResponse *>(response);
+}
+
+static auto Convert(CV2HTTPResponse *response) -> duckdb_v2_http_response_handle {
+	return reinterpret_cast<duckdb_v2_http_response_handle>(response);
+}
+
+static DUCKDB_V2_HTTP_RETRY_STOP_REASON Convert(HTTPRetryStopReason reason) {
+	switch (reason) {
+	case HTTPRetryStopReason::NONE:
+		return DUCKDB_V2_HTTP_RETRY_STOP_REASON_NONE;
+	case HTTPRetryStopReason::RETRY_LIMIT:
+		return DUCKDB_V2_HTTP_RETRY_STOP_REASON_RETRY_LIMIT;
+	case HTTPRetryStopReason::HOST_QUOTA:
+		return DUCKDB_V2_HTTP_RETRY_STOP_REASON_HOST_QUOTA;
+	case HTTPRetryStopReason::CORRECTION_LIMIT:
+		return DUCKDB_V2_HTTP_RETRY_STOP_REASON_CORRECTION_LIMIT;
+	default:
+		throw InternalException("Invalid HTTP retry stop reason");
+	}
+}
+
+static HTTPResponseAction Convert(DUCKDB_V2_HTTP_RESPONSE_ACTION action) {
+	switch (action) {
+	case DUCKDB_V2_HTTP_RESPONSE_ACTION_CONTINUE:
+		return HTTPResponseAction::CONTINUE;
+	case DUCKDB_V2_HTTP_RESPONSE_ACTION_BUFFER:
+		return HTTPResponseAction::BUFFER;
+	case DUCKDB_V2_HTTP_RESPONSE_ACTION_STOP:
+		return HTTPResponseAction::STOP;
+	case DUCKDB_V2_HTTP_RESPONSE_ACTION_BUFFER_BOUNDED:
+		return HTTPResponseAction::BUFFER_BOUNDED;
+	default:
+		throw InvalidInputException("Invalid HTTP response action");
+	}
+}
+
+static DUCKDB_V2_HTTP_METHOD Convert(RequestType type) {
+	switch (type) {
+	case RequestType::GET_REQUEST:
+		return DUCKDB_V2_HTTP_METHOD_GET;
+	case RequestType::PUT_REQUEST:
+		return DUCKDB_V2_HTTP_METHOD_PUT;
+	case RequestType::HEAD_REQUEST:
+		return DUCKDB_V2_HTTP_METHOD_HEAD;
+	case RequestType::DELETE_REQUEST:
+		return DUCKDB_V2_HTTP_METHOD_DELETE;
+	case RequestType::POST_REQUEST:
+		return DUCKDB_V2_HTTP_METHOD_POST;
+	case RequestType::OPTIONS_REQUEST:
+		return DUCKDB_V2_HTTP_METHOD_OPTIONS;
+	case RequestType::PATCH_REQUEST:
+		return DUCKDB_V2_HTTP_METHOD_PATCH;
+	default:
+		throw InternalException("Invalid HTTP request method");
+	}
+}
+
+static unique_ptr<HTTPResponse> SendRequest(CV2HTTPRequestData &self) {
+	auto &request = *self.request;
+	request.headers = self.headers;
+	// PUT and PATCH pass the content type separately.
+	const auto content_type =
+	    self.headers.HasHeader("Content-Type") ? self.headers.GetHeaderValue("Content-Type") : string();
+	if (request.type == RequestType::PUT_REQUEST) {
+		request.Cast<PutRequestInfo>().content_type = content_type;
+	} else if (request.type == RequestType::PATCH_REQUEST) {
+		request.Cast<PatchRequestInfo>().content_type = content_type;
+	}
+	return self.session->Request(request);
+}
+
+static DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE Convert(HTTPRequestErrorType type) {
+	switch (type) {
+	case HTTPRequestErrorType::NONE:
+		return DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE_NONE;
+	case HTTPRequestErrorType::UNKNOWN:
+		return DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE_UNKNOWN;
+	case HTTPRequestErrorType::TIMEOUT:
+		return DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE_TIMEOUT;
+	case HTTPRequestErrorType::CONNECT:
+		return DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE_CONNECT;
+	case HTTPRequestErrorType::TLS:
+		return DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE_TLS;
+	case HTTPRequestErrorType::TRANSPORT:
+		return DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE_TRANSPORT;
+	default:
+		throw InternalException("Invalid HTTP request error type");
+	}
+}
+
+static auto Convert(duckdb_v2_http_request_handle request) -> CV2HTTPRequest * {
+	return reinterpret_cast<CV2HTTPRequest *>(request);
+}
+
+static auto Convert(CV2HTTPRequest *request) -> duckdb_v2_http_request_handle {
+	return reinterpret_cast<duckdb_v2_http_request_handle>(request);
+}
+
 static auto Convert(duckdb_v2_http_headers_handle headers) -> CV2HTTPHeaders * {
 	return reinterpret_cast<CV2HTTPHeaders *>(headers);
 }
@@ -56,11 +311,11 @@ static auto Convert(CV2HTTPHeaders *headers) -> duckdb_v2_http_headers_handle {
 	return reinterpret_cast<duckdb_v2_http_headers_handle>(headers);
 }
 
-static auto Convert(duckdb_v2_http_session_handle session) -> HTTPTransportManager::Session * {
-	return reinterpret_cast<HTTPTransportManager::Session *>(session);
+static auto Convert(duckdb_v2_http_session_handle session) -> CV2HTTPSession * {
+	return reinterpret_cast<CV2HTTPSession *>(session);
 }
 
-static auto Convert(HTTPTransportManager::Session *session) -> duckdb_v2_http_session_handle {
+static auto Convert(CV2HTTPSession *session) -> duckdb_v2_http_session_handle {
 	return reinterpret_cast<duckdb_v2_http_session_handle>(session);
 }
 
@@ -102,13 +357,13 @@ static DUCKDB_V2_ERROR CreateHTTPSession(CV2Context &context, const char *path, 
                                          duckdb_v2_http_session_handle *session, duckdb_v2_error_info_handle *err) {
 	DUCKDB_CHECK_STR_ARG(path, path_length);
 	return WithErrorHandler(err, [&]() {
-		unique_ptr<HTTPTransportManager::Session> result;
+		unique_ptr<CV2HTTPSession> result;
 		context.WithContext([&](ClientContext &client) {
-			result = make_uniq<HTTPTransportManager::Session>(
+			result = make_uniq<CV2HTTPSession>(
 			    CreateHTTPSession(client, string(Convert(path, path_length)), Convert(options)));
 		});
 		if (options) {
-			auto &params = result->Parameters();
+			auto &params = result->session->Parameters();
 			params.follow_location = Convert(options)->follow_redirects;
 			if (Convert(options)->require_server_certificate_verification) {
 				params.RequireServerCertificateVerification();
@@ -204,7 +459,7 @@ DUCKDB_V2_ERROR duckdb_v2_http_session_create_from_connection(duckdb_v2_connecti
 DUCKDB_V2_ERROR duckdb_v2_http_session_invalidate_connections(duckdb_v2_http_session_handle session,
                                                               duckdb_v2_error_info_handle *err) {
 	DUCKDB_CHECK_ARG(session);
-	return WithErrorHandler(err, [&]() { Convert(session)->Invalidate(); });
+	return WithErrorHandler(err, [&]() { Convert(session)->session->Invalidate(); });
 }
 
 DUCKDB_V2_ERROR duckdb_v2_http_session_destroy(duckdb_v2_http_session_handle *session) {
@@ -213,6 +468,262 @@ DUCKDB_V2_ERROR duckdb_v2_http_session_destroy(duckdb_v2_http_session_handle *se
 		*session = nullptr;
 	}
 	return DUCKDB_V2_ERROR_NONE;
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_request_create(duckdb_v2_http_session_handle session, DUCKDB_V2_HTTP_METHOD method,
+                                              const char *url, idx_t url_length, duckdb_v2_http_request_handle *request,
+                                              duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(request);
+	*request = nullptr;
+	DUCKDB_CHECK_ARG(session);
+	DUCKDB_CHECK_STR_ARG(url, url_length);
+	return WithErrorHandler(err, [&]() {
+		auto data = duckdb::make_uniq<CV2HTTPRequestData>(Convert(session)->session, method,
+		                                                  duckdb::string(Convert(url, url_length)));
+		auto result = duckdb::make_uniq<CV2HTTPRequest>(std::move(data));
+		*request = Convert(result.release());
+	});
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_request_get_method(duckdb_v2_http_request_handle request, DUCKDB_V2_HTTP_METHOD *method,
+                                                  duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(request);
+	DUCKDB_CHECK_ARG(method);
+	return WithErrorHandler(err, [&]() { *method = Convert(Convert(request)->Get().type); });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_request_get_url(duckdb_v2_http_request_handle request, const char **url,
+                                               idx_t *url_length, duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(request);
+	DUCKDB_CHECK_ARG(url);
+	DUCKDB_CHECK_ARG(url_length);
+	return WithErrorHandler(err, [&]() { SetStringOut(url, url_length, Convert(request)->Get().url); });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_request_get_body(duckdb_v2_http_request_handle request, const void **data, idx_t *size,
+                                                duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(request);
+	DUCKDB_CHECK_ARG(data);
+	DUCKDB_CHECK_ARG(size);
+	return WithErrorHandler(err, [&]() {
+		*data = nullptr;
+		*size = 0;
+		VisitBodyRequest(Convert(request)->Get(), [&](const auto &body_request) {
+			*data = body_request.buffer_in;
+			*size = body_request.buffer_in_len;
+		});
+	});
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_request_get_headers(duckdb_v2_http_request_handle request,
+                                                   duckdb_v2_http_headers_handle *headers,
+                                                   duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(headers);
+	*headers = nullptr;
+	DUCKDB_CHECK_ARG(request);
+	return WithErrorHandler(err, [&]() { *headers = Convert(&Convert(request)->GetHeaders()); });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_request_set_body(duckdb_v2_http_request_handle request, const void *data, idx_t size,
+                                                duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(request);
+	if (size > 0) {
+		DUCKDB_CHECK_ARG(data);
+	}
+	return WithErrorHandler(err, [&]() {
+		auto &self = *Convert(request)->GetMutable().request;
+		const auto has_body = VisitBodyRequest(self, [&](auto &body_request) {
+			body_request.buffer_in = static_cast<duckdb::const_data_ptr_t>(data);
+			body_request.buffer_in_len = size;
+			body_request.request_body_length = size;
+		});
+		if (!has_body) {
+			throw duckdb::InvalidInputException("Only PUT, POST and PATCH requests can have a body");
+		}
+	});
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_request_set_automatic_retries(duckdb_v2_http_request_handle request,
+                                                             bool automatic_retries, duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(request);
+	return WithErrorHandler(err,
+	                        [&]() { Convert(request)->GetMutable().request->automatic_retries = automatic_retries; });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_request_get_follow_redirects(duckdb_v2_http_request_handle request,
+                                                            bool *follow_redirects, duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(request);
+	DUCKDB_CHECK_ARG(follow_redirects);
+	return WithErrorHandler(err, [&]() { *follow_redirects = Convert(request)->Get().params.follow_location; });
+}
+
+DUCKDB_V2_ERROR
+duckdb_v2_http_request_get_require_server_certificate_verification(duckdb_v2_http_request_handle request,
+                                                                   bool *required, duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(request);
+	DUCKDB_CHECK_ARG(required);
+	return WithErrorHandler(err, [&]() {
+		const auto &params = Convert(request)->Get().params;
+		*required = params.override_verify_ssl && params.verify_ssl;
+	});
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_request_set_on_headers(duckdb_v2_http_request_handle request,
+                                                      duckdb_v2_http_on_headers_fn callback, void *user_data,
+                                                      duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(request);
+	return WithErrorHandler(err, [&]() {
+		auto &self = Convert(request)->GetMutable();
+		if (!callback) {
+			self.request->response_headers_handler = nullptr;
+			return;
+		}
+		self.request->response_headers_handler = [&self, callback, user_data](const duckdb::HTTPResponse &response) {
+			CV2HTTPResponse view(response);
+			DUCKDB_V2_HTTP_RESPONSE_ACTION action;
+			InvokeWithErrorSlot([&](duckdb_v2_error_info_handle *slot) {
+				action = callback(Convert(&view), user_data, slot);
+				self.callback_error = Convert(*slot)->code;
+			});
+			return Convert(action);
+		};
+	});
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_request_set_on_content(duckdb_v2_http_request_handle request,
+                                                      duckdb_v2_http_on_content_fn callback, void *user_data,
+                                                      duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(request);
+	return WithErrorHandler(err, [&]() {
+		auto &self = Convert(request)->GetMutable();
+		if (!callback) {
+			self.request->response_content_handler = nullptr;
+			return;
+		}
+		self.request->response_content_handler = [&self, callback, user_data](duckdb::const_data_ptr_t data,
+		                                                                      idx_t size) {
+			DUCKDB_V2_HTTP_RESPONSE_ACTION action;
+			InvokeWithErrorSlot([&](duckdb_v2_error_info_handle *slot) {
+				action = callback(data, size, user_data, slot);
+				self.callback_error = Convert(*slot)->code;
+			});
+			return Convert(action);
+		};
+	});
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_request_send(duckdb_v2_http_request_handle request,
+                                            duckdb_v2_http_response_handle *response,
+                                            duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(response);
+	*response = nullptr;
+	DUCKDB_CHECK_ARG(request);
+	DUCKDB_V2_ERROR callback_error = DUCKDB_V2_ERROR_NONE;
+	const auto code = WithErrorHandler(err, [&]() {
+		auto &self = Convert(request)->GetMutable();
+		CV2HTTPRequestSendGuard guard(self);
+		self.callback_error = DUCKDB_V2_ERROR_NONE;
+		try {
+			auto result = duckdb::make_uniq<CV2HTTPResponse>(SendRequest(self));
+			*response = Convert(result.release());
+		} catch (...) {
+			callback_error = self.callback_error;
+			throw;
+		}
+	});
+	if (callback_error == DUCKDB_V2_ERROR_NONE) {
+		return code;
+	}
+	// Exception types do not distinguish every C error code.
+	if (err && *err) {
+		Convert(*err)->code = callback_error;
+	}
+	return callback_error;
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_request_destroy(duckdb_v2_http_request_handle *request) {
+	if (request && *request) {
+		if (!Convert(*request)->CanDestroy()) {
+			return DUCKDB_V2_ERROR_INPUT_INVALID;
+		}
+		delete Convert(*request);
+		*request = nullptr;
+	}
+	return DUCKDB_V2_ERROR_NONE;
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_response_destroy(duckdb_v2_http_response_handle *response) {
+	if (response && *response) {
+		if (!Convert(*response)->IsOwned()) {
+			return DUCKDB_V2_ERROR_INPUT_INVALID;
+		}
+		delete Convert(*response);
+		*response = nullptr;
+	}
+	return DUCKDB_V2_ERROR_NONE;
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_response_get_status(duckdb_v2_http_response_handle response, uint32_t *status,
+                                                   duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(response);
+	DUCKDB_CHECK_ARG(status);
+	return WithErrorHandler(err, [&]() { *status = static_cast<uint32_t>(Convert(response)->Get().status); });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_response_get_headers(duckdb_v2_http_response_handle response,
+                                                    duckdb_v2_http_headers_handle *headers,
+                                                    duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(headers);
+	*headers = nullptr;
+	DUCKDB_CHECK_ARG(response);
+	return WithErrorHandler(err, [&]() { *headers = Convert(&Convert(response)->GetHeaders()); });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_response_get_body(duckdb_v2_http_response_handle response, const void **data,
+                                                 idx_t *size, duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(data);
+	DUCKDB_CHECK_ARG(size);
+	*data = nullptr;
+	*size = 0;
+	DUCKDB_CHECK_ARG(response);
+	return WithErrorHandler(err, [&]() {
+		const auto &body = Convert(response)->Get().body;
+		*data = body.c_str();
+		*size = body.size();
+	});
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_response_get_request_error_type(duckdb_v2_http_response_handle response,
+                                                               DUCKDB_V2_HTTP_REQUEST_ERROR_TYPE *type,
+                                                               duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(response);
+	DUCKDB_CHECK_ARG(type);
+	return WithErrorHandler(err, [&]() { *type = Convert(Convert(response)->Get().request_error.GetType()); });
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_response_get_request_error_message(duckdb_v2_http_response_handle response,
+                                                                  const char **message, idx_t *message_length,
+                                                                  duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(response);
+	DUCKDB_CHECK_ARG(message);
+	DUCKDB_CHECK_ARG(message_length);
+	return WithErrorHandler(err, [&]() {
+		const auto &error = Convert(response)->Get().request_error;
+		if (error.GetType() == duckdb::HTTPRequestErrorType::NONE) {
+			*message = nullptr;
+			*message_length = 0;
+		} else {
+			SetStringOut(message, message_length, error.GetMessage());
+		}
+	});
+}
+
+DUCKDB_V2_ERROR duckdb_v2_http_response_get_retry_stop_reason(duckdb_v2_http_response_handle response,
+                                                              DUCKDB_V2_HTTP_RETRY_STOP_REASON *reason,
+                                                              duckdb_v2_error_info_handle *err) {
+	DUCKDB_CHECK_ARG(response);
+	DUCKDB_CHECK_ARG(reason);
+	return WithErrorHandler(err, [&]() { *reason = Convert(Convert(response)->Get().retry_stop_reason); });
 }
 
 DUCKDB_V2_ERROR duckdb_v2_http_headers_set(duckdb_v2_http_headers_handle headers, const char *name, idx_t name_length,

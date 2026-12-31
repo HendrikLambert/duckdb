@@ -1,0 +1,206 @@
+module: http response
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Enums
+#-----------------------------------------------------------------------------------------------------------------------
+enums:
+  HTTP_REQUEST_ERROR_TYPE:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-14"]
+    description: |
+      The kind of request failure, separate from the C API's `ERROR` codes.
+    values:
+      HTTP_REQUEST_ERROR_TYPE_NONE:
+        value: 0
+        description: No request failure. The HTTP status can still be an error.
+      HTTP_REQUEST_ERROR_TYPE_UNKNOWN:
+        value: 1
+        description: An unclassified request failure.
+      HTTP_REQUEST_ERROR_TYPE_TIMEOUT:
+        value: 2
+        description: Connecting or transferring took too long.
+      HTTP_REQUEST_ERROR_TYPE_CONNECT:
+        value: 3
+        description: Resolving or connecting to the host or proxy failed.
+      HTTP_REQUEST_ERROR_TYPE_TLS:
+        value: 4
+        description: The TLS handshake or peer certificate verification failed.
+      HTTP_REQUEST_ERROR_TYPE_TRANSPORT:
+        value: 5
+        description: Another transport failure, such as a lost connection.
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Functions
+#-----------------------------------------------------------------------------------------------------------------------
+functions:
+  http_response_get_status:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-11-24"]
+    description: |
+      Reads the HTTP status code. With a request error, even `200` does not mean the response is complete.
+    role: getter
+    belongs_to: http_response
+    parameters:
+      response:
+        type: http_response
+        description: The response.
+      status:
+        type: u32
+        indirection: 1
+        kind: OUT
+        description: Receives the HTTP status code, or zero when unavailable.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_response_get_headers:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-11-24"]
+    description: |
+      Borrows the response headers, which can be empty. They are mutable if the response handle is mutable, and const
+      otherwise.
+    role: getter
+    belongs_to: http_response
+    parameters:
+      response:
+        type: http_response
+        description: The response.
+      headers:
+        type: http_headers
+        indirection: 1
+        kind: OUT
+        description: Receives the borrowed headers. Valid for as long as the response handle.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_response_get_body:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-11-24"]
+    description: |
+      Borrows the buffered body. Valid until the body changes or the response handle is no longer valid. Bytes passed to
+      a content callback are not included, so it can be empty or incomplete.
+    role: getter
+    belongs_to: http_response
+    parameters:
+      response:
+        type: http_response
+        description: The response.
+      data:
+        type: void
+        indirection: 2
+        const: true
+        kind: OUT_BORROW
+        description: On success, receives a borrowed pointer to the retained bytes, non-NULL even when empty.
+      size:
+        type: idx
+        indirection: 1
+        kind: OUT
+        description: On success, receives the number of retained bytes, which may be zero.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_response_get_request_error_type:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-14"]
+    description: |
+      Reads the kind of request error in this result. HTTP error statuses are not request errors. This function returns
+      `ERROR_NONE` either way.
+    role: getter
+    belongs_to: http_response
+    parameters:
+      response:
+        type: http_response
+        description: The response.
+      type:
+        type: HTTP_REQUEST_ERROR_TYPE
+        indirection: 1
+        kind: OUT
+        description: Receives the request error type, or HTTP_REQUEST_ERROR_TYPE_NONE when no request error is present.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_response_get_request_error_message:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-14"]
+    description: |
+      Borrows the message of the request error. Valid as long as the response handle. It can be empty, so use
+      `[[http_response_get_request_error_type]]` to check for an error.
+    role: getter
+    belongs_to: http_response
+    parameters:
+      response:
+        type: http_response
+        description: The response.
+      message:
+        type: char
+        indirection: 2
+        const: true
+        kind: OUT_BORROW
+        description: Receives the borrowed diagnostic message, or NULL when there is no request error.
+      message_length:
+        type: idx
+        indirection: 1
+        kind: OUT
+        description: Receives the length of `*message` in bytes. `*message` is not guaranteed to be null-terminated.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_response_get_retry_stop_reason:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-14"]
+    description: |
+      Reads why DuckDB refused to retry, if it did. `HTTP_RETRY_STOP_REASON_NONE` does not mean the request succeeded,
+      the failure may not be retryable.
+    role: getter
+    belongs_to: http_response
+    parameters:
+      response:
+        type: http_response
+        description: The response.
+      reason:
+        type: HTTP_RETRY_STOP_REASON
+        indirection: 1
+        kind: OUT
+        description: Receives the HTTP retry stop reason.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_response_destroy:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-11-24"]
+    description: |
+      Destroys an owned response and sets the handle to NULL. Everything borrowed from it becomes invalid. Passing a
+      null pointer or null handle is a no-op.
+
+      Returns `ERROR_INPUT_INVALID` if the response is borrowed.
+    role: destructor
+    belongs_to: http_response
+    parameters:
+      response:
+        type: http_response
+        indirection: 1
+        description: The response to destroy.
+    return_type: ERROR

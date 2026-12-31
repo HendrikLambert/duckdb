@@ -1,4 +1,62 @@
 module: http
+#
+# Access to the HTTP client DuckDB itself sends requests through, so an extension makes requests the same way the
+# engine does: with the configured settings and secrets, through the registered HTTP provider, and with DuckDB's
+# connection management, retries and request logging.
+#
+# Secrets are selected by the path a session is created for, which the caller chooses. That path must not decide what is
+# access checked.
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Enums
+#-----------------------------------------------------------------------------------------------------------------------
+enums:
+  HTTP_METHOD:
+    description: The method of a request, chosen when the request is created with `[[http_request_create]]`.
+    values:
+      HTTP_METHOD_INVALID:
+        value: 0
+        description: Invalid sentinel, rejected by `[[http_request_create]]`.
+      HTTP_METHOD_GET:
+        value: 1
+        description: A `GET` request.
+      HTTP_METHOD_PUT:
+        value: 2
+        description: A `PUT` request. Takes a body.
+      HTTP_METHOD_HEAD:
+        value: 3
+        description: A `HEAD` request.
+      HTTP_METHOD_DELETE:
+        value: 4
+        description: A `DELETE` request.
+      HTTP_METHOD_POST:
+        value: 5
+        description: A `POST` request. Takes a body.
+      HTTP_METHOD_OPTIONS:
+        value: 6
+        description: An `OPTIONS` request.
+      HTTP_METHOD_PATCH:
+        value: 7
+        description: A `PATCH` request. Takes a body.
+
+  HTTP_RETRY_STOP_REASON:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-14"]
+    description: |
+      Why DuckDB refused a retry or correction.
+    values:
+      HTTP_RETRY_STOP_REASON_NONE:
+        value: 0
+        description: Nothing was refused. Does not mean the request succeeded.
+      HTTP_RETRY_STOP_REASON_RETRY_LIMIT:
+        value: 1
+        description: A requested retry exceeded the configured retry limits.
+      HTTP_RETRY_STOP_REASON_HOST_QUOTA:
+        value: 2
+        description: The per-host quota refused a requested retry.
+      HTTP_RETRY_STOP_REASON_CORRECTION_LIMIT:
+        value: 3
+        description: A requested correction exceeded the correction limit.
 
 #-----------------------------------------------------------------------------------------------------------------------
 # Handles
@@ -36,3 +94,29 @@ handles:
       handle. The caller does not destroy it.
 
       Header field names are case-insensitive. Each occurrence is a separate field line with its own value.
+
+  http_request:
+    description: |
+      An opaque handle to an HTTP request: a method, URL, headers and optional body.
+
+      It keeps the configuration of the session it was created from and can outlive that session, but not the database
+      instance. It can be sent more than once, but must be used from one thread at a time. Destroy it with
+      `[[http_request_destroy]]`.
+
+      Providers receive a borrowed, read-only view, valid only during their callback. Changing, sending or destroying it
+      returns `ERROR_INPUT_INVALID`.
+
+  http_response:
+    description: |
+      An opaque handle to the result of one send, after any automatic retries.
+
+      It contains either an HTTP response, which can have an error status, or a request error. Check
+      `[[http_response_get_request_error_type]]` first. If there is a request error, the status, headers and body are
+      only diagnostics and may be incomplete.
+
+      `[[http_request_send]]` returns an owned, const response that can outlive the request and session. Destroy it with
+      `[[http_response_destroy]]`.
+
+      `[[http_on_headers]]` receives a const response for the current attempt, and a provider fills in a mutable one.
+      Both are borrowed and valid only until the callback returns.
+    cleanup_with: http_response_destroy
