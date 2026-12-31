@@ -557,17 +557,6 @@ DUCKDB_V2_ERROR duckdb_v2_http_request_get_follow_redirects(duckdb_v2_http_reque
 	return WithErrorHandler(err, [&]() { *follow_redirects = Convert(request)->Get().params.follow_location; });
 }
 
-DUCKDB_V2_ERROR
-duckdb_v2_http_request_get_require_server_certificate_verification(duckdb_v2_http_request_handle request,
-                                                                   bool *required, duckdb_v2_error_info_handle *err) {
-	DUCKDB_CHECK_ARG(request);
-	DUCKDB_CHECK_ARG(required);
-	return WithErrorHandler(err, [&]() {
-		const auto &params = Convert(request)->Get().params;
-		*required = params.override_verify_ssl && params.verify_ssl;
-	});
-}
-
 DUCKDB_V2_ERROR duckdb_v2_http_request_set_on_headers(duckdb_v2_http_request_handle request,
                                                       duckdb_v2_http_on_headers_fn callback, void *user_data,
                                                       duckdb_v2_error_info_handle *err) {

@@ -313,30 +313,6 @@ functions:
           `[[error_info_destroy]]`.
     return_type: ERROR
 
-  http_request_get_require_server_certificate_verification:
-    lifecycle:
-      - ["unstable", "v2.1.0", "2026-12-29"]
-    description: |
-      Reads whether the server certificate must be verified, whatever the settings or secrets say. If false, those
-      decide. A provider that cannot meet the requirement must report an error.
-    role: getter
-    belongs_to: http_request
-    parameters:
-      request:
-        type: http_request
-        description: The request.
-      required:
-        type: bool
-        indirection: 1
-        kind: OUT
-        description: On success, receives whether server certificate verification is required.
-      err:
-        type: error_info
-        indirection: 1
-        description: Optional. On failure, receives an opaque info handle the caller must destroy via
-          `[[error_info_destroy]]`.
-    return_type: ERROR
-
   http_request_set_on_headers:
     lifecycle:
       - ["unstable", "v2.1.0", "2026-11-24"]
