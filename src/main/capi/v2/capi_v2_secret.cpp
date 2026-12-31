@@ -112,6 +112,10 @@ static auto Convert(CV2Secret *secret) -> duckdb_v2_secret_handle {
 	return reinterpret_cast<duckdb_v2_secret_handle>(secret);
 }
 
+auto CopySecret(duckdb_v2_secret_handle secret) -> unique_ptr<KeyValueSecret> {
+	return Convert(secret)->ToKeyValueSecret();
+}
+
 //! The create callback of a secret function, with the user data and parameters it was registered with.
 class CV2CreateSecretInfo final : public CreateSecretFunctionInfo {
 public:

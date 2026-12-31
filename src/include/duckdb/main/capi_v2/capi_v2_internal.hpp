@@ -345,6 +345,9 @@ inline void CheckRegistrationTarget(const DatabaseInstance &created_for, const D
 //! there is no entry
 auto CopyTableFunctions(optional_ptr<CatalogEntry> entry) -> unique_ptr<TableFunctionSet>;
 
+//! A native copy of a secret handle.
+auto CopySecret(duckdb_v2_secret_handle secret) -> unique_ptr<KeyValueSecret>;
+
 //! Whether a table function reads the file it is given: it scans, and takes the path, of type VARCHAR or ANY, as its
 //! only required argument
 auto TakesOnlyAPath(const TableFunction &function) -> bool;

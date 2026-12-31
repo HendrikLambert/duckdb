@@ -1,0 +1,296 @@
+module: http session
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Handles
+#-----------------------------------------------------------------------------------------------------------------------
+handles:
+  http_session_options:
+    description: |
+      An owned set of choices for creating sessions, made with `[[http_session_options_create]]` and destroyed with
+      `[[http_session_options_destroy]]`. Session creation copies what it needs, so the options can be reused or
+      destroyed afterwards.
+
+      By default, a session uses the instance's default authentication provider, and the secret supplying HTTP values is
+      chosen by that provider or looked up by path.
+    cleanup_with: http_session_options_destroy
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Functions
+#-----------------------------------------------------------------------------------------------------------------------
+functions:
+  http_session_options_create:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-30"]
+    description: |
+      Creates session options with the default choices, for sessions of the factory's instance.
+    role: constructor
+    belongs_to: http_session_options
+    parameters:
+      factory:
+        type: factory
+        description: The factory to create the options through.
+      options:
+        type: http_session_options
+        indirection: 1
+        kind: OUT
+        description: On success, receives the owned options. Destroy them with `[[http_session_options_destroy]]`.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_session_options_set_secret_name:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-30"]
+    description: |
+      Names the secret to use instead of looking one up by path. An empty name restores the lookup.
+
+      Session creation fails if the secret does not exist, does not cover the path or has a type that is not supported.
+    role: setter
+    belongs_to: http_session_options
+    parameters:
+      options:
+        type: http_session_options
+        description: The session options.
+      name:
+        type: char
+        indirection: 1
+        const: true
+        kind: IN
+        description: The name of the secret. Borrowed and copied.
+      name_length:
+        type: idx
+        description: The length of `name` in bytes. `name` may be NULL only when this is 0.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_session_options_set_auth_provider:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-30"]
+    description: |
+      Selects the authentication provider, replacing the instance's default for these sessions. The two are never
+      combined. NULL disables automatic authentication. Secrets can then still supply proxy, TLS and header values.
+
+      Selecting a provider freezes its definition. It requires a name and an authenticate callback.
+    role: setter
+    belongs_to: http_session_options
+    parameters:
+      options:
+        type: http_session_options
+        description: The session options.
+      provider:
+        type: http_auth_provider
+        description: The provider to use, or NULL for no authentication. Retained independently of the definition.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_session_options_set_http_secret:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-30"]
+    description: |
+      Selects the secret supplying the `http_proxy`, `http_proxy_username`, `http_proxy_password`, `verify_ssl` and
+      `extra_http_headers` values. It can have any type. NULL means that no secret supplies them. This takes precedence
+      over the authentication provider's choice and the lookup by path.
+
+      This does not select credentials. Other values of the secret are ignored.
+    role: setter
+    belongs_to: http_session_options
+    parameters:
+      options:
+        type: http_session_options
+        description: The session options.
+      secret:
+        type: secret
+        description: The secret to copy, or NULL for none. Borrowed read-only during this call.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_session_options_set_follow_redirects:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-31"]
+    description: |
+      Sets whether the provider may follow redirects for requests of these sessions. The default is true.
+    role: setter
+    belongs_to: http_session_options
+    parameters:
+      options:
+        type: http_session_options
+        description: The session options.
+      follow_redirects:
+        type: bool
+        description: Whether the provider may follow redirects.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_session_options_set_require_server_certificate_verification:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-31"]
+    description: |
+      Sets whether these sessions require server certificate verification for TLS transfers, regardless of settings and
+      secrets. The default is false, which does not disable verification but leaves the decision to them.
+    role: setter
+    belongs_to: http_session_options
+    parameters:
+      options:
+        type: http_session_options
+        description: The session options.
+      require:
+        type: bool
+        description: Whether to require server certificate verification.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_session_options_destroy:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-30"]
+    description: |
+      Destroys the options and clears the handle. Sessions created with them are not affected. A NULL pointer or handle
+      is a no-op.
+    role: destructor
+    belongs_to: http_session_options
+    parameters:
+      options:
+        type: http_session_options
+        indirection: 1
+        description: The options to destroy.
+    return_type: ERROR
+
+  http_session_create_from_context:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-11-17"]
+    description: |
+      Creates a session, capturing the registered HTTP provider, the authentication provider and the configuration of
+      the caller's scope. DuckDB reads the settings, lets the authentication provider prepare its credentials, and
+      applies the proxy, TLS and header values of one secret over the settings.
+
+      From the secret, an empty proxy is ignored, while empty proxy credentials replace the configured ones. Header
+      values replace the configured ones per name.
+
+      The context is borrowed only during this call. The session can outlive the callback, but must be destroyed with
+      `[[http_session_destroy]]` before its database instance.
+    parameters:
+      context:
+        type: context
+        description: The caller's configuration, secret and filesystem scope. Borrowed only during this call.
+      path:
+        type: char
+        indirection: 1
+        const: true
+        kind: IN
+        description: The path to select secrets for, such as `s3://bucket/key`. It can differ from the URLs requested
+          later and does not affect access checks.
+      path_length:
+        type: idx
+        description: The length of `path` in bytes. `path` may be NULL only when this is 0, which matches only secrets
+          without a scope.
+      options:
+        type: http_session_options
+        description: The choices for this session, or NULL for the defaults. Borrowed only during this call.
+      session:
+        type: http_session
+        indirection: 1
+        kind: OUT
+        description: On success, receives the owned session. NULL on failure.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_session_create_from_connection:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-09"]
+    description: |
+      Like `[[http_session_create_from_context]]`, using a connection's scope. The session can outlive the connection,
+      but not its database instance. From callbacks on this connection, use the context-based function.
+    parameters:
+      connection:
+        type: connection
+        description: The connection providing the configuration, secret and filesystem scope. Borrowed only during this
+          call.
+      path:
+        type: char
+        indirection: 1
+        const: true
+        kind: IN
+        description: The path to select secrets for, such as `s3://bucket/key`. It can differ from the URLs requested
+          later and does not affect access checks.
+      path_length:
+        type: idx
+        description: The length of `path` in bytes. `path` may be NULL only when this is 0, which matches only secrets
+          without a scope.
+      options:
+        type: http_session_options
+        description: The choices for this session, or NULL for the defaults. Borrowed only during this call.
+      session:
+        type: http_session
+        indirection: 1
+        kind: OUT
+        description: On success, receives the owned session. NULL on failure.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_session_invalidate_connections:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-28"]
+    description: |
+      Invalidates reusable connections for the captured provider and may affect other sessions using it. Discards idle
+      connections and prevents in-use connections from returning to the pool, without canceling transfers.
+
+      Use after detecting a suspect connection during response validation, even if no retry follows. Consumes no budget
+      and changes no configuration. Later attempts, including those of existing requests, use the new invalidation
+      state.
+
+      Keep the originating session alive through validation, since another session may have captured a different
+      provider.
+    parameters:
+      session:
+        type: http_session
+        description: The session whose captured provider's reusable connections are invalidated.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_session_destroy:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-11-17"]
+    description: |
+      Destroys the session and sets its handle to NULL. Requests and budgets remain usable. Does not cancel requests or
+      replace explicit connection invalidation. A NULL pointer or handle is a no-op. Synchronize destruction against all
+      access to the session.
+    parameters:
+      session:
+        type: http_session
+        indirection: 1
+        description: The session to destroy.
+    return_type: ERROR

@@ -4,6 +4,31 @@ module: http
 # Handles
 #-----------------------------------------------------------------------------------------------------------------------
 handles:
+  http_session:
+    description: |
+      An owned opaque handle to captured HTTP configuration: the HTTP provider, the authentication provider and its
+      credentials, settings, header defaults and retry defaults. Created for a path with
+      `[[http_session_create_from_context]]` or `[[http_session_create_from_connection]]`.
+
+      A session never changes after creation. To use changed settings, secrets or another provider, create a new
+      session. An authentication provider can still update its own credentials, see
+      `[[http_auth_provider_authenticate_callback]]`.
+
+      `[[http_request_create]]` captures this state for every send and retry of the request. Requests and
+      `[[http_budget_create]]` retain what they need independently of the session and can outlive it. Replacing a
+      session does not change existing requests or budgets, so an operation can continue with a request from the new
+      session and the same budget.
+
+      A session is not a connection, DuckDB manages admission and reuse. The captured provider's reuse policy stays
+      fixed, but registering a replacement provider retires the old provider's pooled clients. Creating a replacement
+      session does not itself invalidate pooled connections. Use `[[http_session_invalidate_connections]]` when a caller
+      detects a suspect connection.
+
+      Sessions support concurrent use, except destruction must be synchronized against all access to the session handle.
+      Destruction does not wait for or cancel existing requests. Destroy the session and its requests before their
+      database instance is destroyed.
+    cleanup_with: http_session_destroy
+
   http_headers:
     description: |
       A borrowed opaque handle to HTTP headers. A handle supplied during provider initialization or authentication is
