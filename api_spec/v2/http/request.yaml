@@ -125,6 +125,30 @@ functions:
           `[[error_info_destroy]]`.
     return_type: ERROR
 
+  http_request_set_budget:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-03"]
+    description: |
+      Attaches a budget to the request, or clears it when passing NULL. It stays attached across sends. Without one,
+      each send uses its own budget and DuckDB determines the outcome.
+
+      Destroying the budget also clears it from its requests.
+    role: setter
+    belongs_to: http_request
+    parameters:
+      request:
+        type: http_request
+        description: The request.
+      budget:
+        type: http_budget
+        description: The budget, or NULL to use a separate one for each send.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
   #---------------------------------------------------------------------------------------------------------------------
   # Request data
   #---------------------------------------------------------------------------------------------------------------------

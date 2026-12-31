@@ -58,6 +58,18 @@ enums:
         value: 3
         description: A requested correction exceeded the correction limit.
 
+  HTTP_RETRY_HINT:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-14"]
+    description: What the caller knows about a failed response, for `[[http_budget_prepare_retry]]`.
+    values:
+      HTTP_RETRY_HINT_DEFAULT:
+        value: 0
+        description: Decide from the request error and HTTP status.
+      HTTP_RETRY_HINT_THROTTLED:
+        value: 1
+        description: The server asked to slow down, for example in an error document. A request error takes precedence.
+
 #-----------------------------------------------------------------------------------------------------------------------
 # Handles
 #-----------------------------------------------------------------------------------------------------------------------
@@ -86,6 +98,18 @@ handles:
       Destruction does not wait for or cancel existing requests. Destroy the session and its requests before their
       database instance is destroyed.
     cleanup_with: http_session_destroy
+
+  http_budget:
+    description: |
+      An opaque handle to the retry budget of one operation that can take several requests. Requests that share it with
+      `[[http_request_set_budget]]` also share its retry limits, even across sessions. Separate budgets still share
+      DuckDB's retry quota for each host.
+
+      The first send needs no preparation. To send again, the caller first calls `[[http_budget_prepare_retry]]` or
+      `[[http_budget_prepare_correction]]`, and only sends if the stop reason is `HTTP_RETRY_STOP_REASON_NONE`.
+
+      A budget must be used from one thread and by one send at a time. Destroy it with `[[http_budget_destroy]]`.
+    cleanup_with: http_budget_destroy
 
   http_headers:
     description: |
@@ -120,3 +144,203 @@ handles:
       `[[http_on_headers]]` receives a const response for the current attempt, and a provider fills in a mutable one.
       Both are borrowed and valid only until the callback returns.
     cleanup_with: http_response_destroy
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Functions
+#-----------------------------------------------------------------------------------------------------------------------
+functions:
+  #---------------------------------------------------------------------------------------------------------------------
+  # Budget
+  #---------------------------------------------------------------------------------------------------------------------
+  http_budget_create:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-03"]
+    description: |
+      Creates a budget with the retry settings of the session. It keeps its own copy, so it can outlive the session.
+    parameters:
+      session:
+        type: http_session
+        description: The session providing the HTTP configuration.
+      budget:
+        type: http_budget
+        indirection: 1
+        kind: OUT
+        description: Receives the new budget on success, or NULL on failure. Owned by the caller.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_budget_prepare_retry:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-14"]
+    description: |
+      Asks to retry the last result, and waits for the backoff if that is allowed. This also works for methods and
+      responses that DuckDB does not retry automatically, so the caller must make sure that sending again is safe. For a
+      throttled response, the wait takes its `Retry-After` header into account.
+
+      Being refused is not an error. In that case `stop_reason` says whether the retry limit or the quota of the last
+      request's host was reached. An allowed retry counts even if nothing is sent.
+    role: method
+    belongs_to: http_budget
+    parameters:
+      budget:
+        type: http_budget
+        description: The budget used by the previous send.
+      response:
+        type: http_response
+        description: The owned const result of the most recent send using this budget, borrowed for this call.
+      hint:
+        type: HTTP_RETRY_HINT
+        description: Use HTTP_RETRY_HINT_DEFAULT unless the caller identified service-specific throttling.
+      stop_reason:
+        type: HTTP_RETRY_STOP_REASON
+        indirection: 1
+        kind: OUT
+        description: On ERROR_NONE, receives HTTP_RETRY_STOP_REASON_NONE if admitted, or the refusal reason otherwise.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_budget_prepare_correction:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-14"]
+    description: |
+      Asks to send again after correcting the request, such as its credentials, region or endpoint. This uses no retry,
+      does not wait and also works when retries are turned off, but the number of corrections is limited.
+
+      Being refused is not an error. In that case `stop_reason` is `HTTP_RETRY_STOP_REASON_CORRECTION_LIMIT`.
+    role: method
+    belongs_to: http_budget
+    parameters:
+      budget:
+        type: http_budget
+        description: The budget used by the previous send.
+      stop_reason:
+        type: HTTP_RETRY_STOP_REASON
+        indirection: 1
+        kind: OUT
+        description: On ERROR_NONE, receives HTTP_RETRY_STOP_REASON_NONE if admitted, or the refusal reason otherwise.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_budget_get_retries_used:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-29"]
+    description: |
+      Reads the number of allowed retries, both automatic and prepared. Corrections are not included.
+    role: getter
+    belongs_to: http_budget
+    parameters:
+      budget:
+        type: http_budget
+        description: The budget.
+      count:
+        type: u64
+        indirection: 1
+        kind: OUT
+        description: Receives the number of admitted retries.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_budget_get_throttled_retries:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-14"]
+    description: |
+      Reads the number of allowed retries of throttled responses, both automatic and prepared.
+    role: getter
+    belongs_to: http_budget
+    parameters:
+      budget:
+        type: http_budget
+        description: The budget.
+      count:
+        type: u64
+        indirection: 1
+        kind: OUT
+        description: Receives the number of admitted throttled retries.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_budget_get_outcome:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-29"]
+    description: |
+      Reads the outcome recorded with `[[http_budget_set_outcome]]`, which is true by default.
+    role: getter
+    belongs_to: http_budget
+    parameters:
+      budget:
+        type: http_budget
+        description: The budget.
+      success:
+        type: bool
+        indirection: 1
+        kind: OUT
+        description: Receives the recorded outcome.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_budget_set_outcome:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-04"]
+    description: |
+      Records whether the operation succeeded, which is true by default. Set it to false if the operation failed, also
+      when cleaning up after an error.
+
+      `[[http_budget_destroy]]` uses the last recorded outcome. Only a success gives retries back to the quota of the
+      host.
+    role: setter
+    belongs_to: http_budget
+    parameters:
+      budget:
+        type: http_budget
+        description: The budget.
+      success:
+        type: bool
+        description: Whether the logical operation succeeded, as determined by the caller rather than the HTTP status
+          alone.
+      err:
+        type: error_info
+        indirection: 1
+        description: Optional. On failure, receives an opaque info handle the caller must destroy via
+          `[[error_info_destroy]]`.
+    return_type: ERROR
+
+  http_budget_destroy:
+    lifecycle:
+      - ["unstable", "v2.1.0", "2026-12-03"]
+    description: |
+      Settles the recorded outcome with the quota of the host, destroys the budget and sets the handle to NULL. Requests
+      that still have it attached use their own budget from then on. Passing a null pointer or null handle is a no-op.
+
+      Returns `ERROR_INPUT_INVALID` if a send is using the budget.
+    role: destructor
+    belongs_to: http_budget
+    parameters:
+      budget:
+        type: http_budget
+        indirection: 1
+        description: The budget to destroy.
+    return_type: ERROR
